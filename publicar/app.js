@@ -97,14 +97,16 @@ function porDia(registros) {
   const dias = new Map();
   for (const registro of registros) {
     const clave = registro.fecha || claveDia(new Date(registro.momento));
-    if (!dias.has(clave)) dias.set(clave, {});
-    dias.get(clave)[registro.tipo] = registro.momento;
+    if (!dias.has(clave)) dias.set(clave, { marcas: {}, fotos: {} });
+    const dia = dias.get(clave);
+    dia.marcas[registro.tipo] = registro.momento;
+    if (registro.foto) dia.fotos[registro.tipo] = registro.foto;
   }
 
   const hoy = claveDia(new Date());
   return [...dias.entries()]
     .sort(([a], [b]) => b.localeCompare(a))
-    .map(([clave, marcas]) => {
+    .map(([clave, { marcas, fotos }]) => {
       // Un día pasado sin salida no se puede calcular.
       const fin = marcas.salida || (clave === hoy ? new Date().toISOString() : null);
       let trabajado = null;
@@ -114,7 +116,7 @@ function porDia(registros) {
           trabajado -= new Date(marcas.fin_almuerzo || fin) - new Date(marcas.inicio_almuerzo);
         }
       }
-      return { clave, marcas, trabajado };
+      return { clave, marcas, fotos, trabajado };
     });
 }
 
@@ -126,7 +128,7 @@ function esRetardo(entradaIso) {
 
 function diaDeHoy(registros) {
   const hoy = claveDia(new Date());
-  return porDia(registros).find((d) => d.clave === hoy) || { marcas: {}, trabajado: 0 };
+  return porDia(registros).find((d) => d.clave === hoy) || { marcas: {}, fotos: {}, trabajado: 0 };
 }
 
 function ultimoTipoHoy(registros) {
@@ -136,8 +138,15 @@ function ultimoTipoHoy(registros) {
 }
 
 // ---------- Piezas de pantalla ----------
-function pintarLinea(lista, registros) {
-  const { marcas } = diaDeHoy(registros);
+// Foto pequeña que abre la grande en otra pestaña. Solo la ve el dueño.
+function miniatura(enlace, texto) {
+  if (!enlace) return "";
+  return crear("a", { class: "miniatura", href: enlace, target: "_blank", rel: "noopener", "aria-label": `Ver foto: ${texto}` },
+    crear("img", { src: enlace, alt: "", loading: "lazy" }));
+}
+
+function pintarLinea(lista, registros, verFoto = null) {
+  const { marcas, fotos } = diaDeHoy(registros);
   const siguiente = SIGUIENTES[ultimoTipoHoy(registros)][0];
   const terminado = Boolean(marcas.salida);
 
@@ -150,7 +159,8 @@ function pintarLinea(lista, registros) {
         tipo === "entrada" && hecho && esRetardo(marcas.entrada)
           ? crear("span", { class: "retardo" }, " · Retardo") : ""),
       crear("span", { class: "marca-hora" },
-        hecho ? hora(marcas[tipo]) : terminado ? "Sin registro" : "Pendiente")
+        hecho ? hora(marcas[tipo]) : terminado ? "Sin registro" : "Pendiente"),
+      verFoto && fotos[tipo] ? miniatura(verFoto(fotos[tipo]), `${texto} ${hora(marcas[tipo])}`) : ""
     );
   }));
 }
@@ -178,7 +188,7 @@ const cifras = (pares) =>
 const vacio = (etiqueta, nombreIcono, texto) =>
   crear(etiqueta, { class: "vacio" }, icono(nombreIcono), crear("p", {}, texto));
 
-function pintarHistorial(contenedor, registros) {
+function pintarHistorial(contenedor, registros, verFoto = null) {
   const dias = porDia(registros);
   if (!dias.length) {
     contenedor.replaceChildren(vacio("div", "calendario", "Todavía no hay registros."));
@@ -189,8 +199,8 @@ function pintarHistorial(contenedor, registros) {
   const estaSemana = dias.filter((d) => d.clave >= desde);
   const trabajados = estaSemana.filter((d) => d.marcas.entrada).length;
 
-  const encabezados = ["Día", "Entrada", "Almuerzo", "Salida", "Trabajado"];
-  const filas = dias.slice(0, 14).map(({ clave, marcas, trabajado }) => {
+  const encabezados = ["Día", "Entrada", "Almuerzo", "Salida", "Trabajado", ...(verFoto ? ["Fotos"] : [])];
+  const filas = dias.slice(0, 14).map(({ clave, marcas, fotos, trabajado }) => {
     const dia = new Date(`${clave}T12:00`).toLocaleDateString("es-MX", {
       weekday: "short", day: "numeric", month: "short"
     });
@@ -202,6 +212,13 @@ function pintarHistorial(contenedor, registros) {
       hora(marcas.salida),
       trabajado === null ? "Sin salida" : duracion(trabajado)
     ];
+    if (verFoto) {
+      const tipos = Object.keys(TIPOS).filter((t) => fotos[t]);
+      valores.push(tipos.length
+        ? crear("span", { class: "miniaturas" },
+          ...tipos.map((t) => miniatura(verFoto(fotos[t]), `${TIPOS[t]} ${hora(marcas[t])}`)))
+        : "—");
+    }
     return crear("tr", {}, ...valores.map((v, i) => crear("td", { "data-label": encabezados[i] }, v)));
   });
 
@@ -285,26 +302,68 @@ function pintarActividades(rol) {
 }
 
 // ---------- Empleado ----------
-function pintarChecador(nombre, registros) {
+// La primera vez el empleado registra su rostro; después se compara con él.
+async function registrarRostro(perfil) {
+  const rostro = await Camara.tomarRostro();
+  if (!rostro) return false; // canceló
+  const foto = await Datos.subirFoto(perfil.id, "rostro", rostro.foto);
+  await Datos.registrarRostro(rostro.descriptor, foto);
+}
+
+// Verifica el rostro y la ubicación, sube la foto y guarda el registro.
+// La base de datos vuelve a revisar la ubicación y que exista la foto.
+async function checarConRostro(tipo, perfil) {
+  const lugar = Camara.ubicacion();
+  const papeleria = Datos.ajustes();
+  lugar.catch(() => {}); // el error se muestra abajo, al esperarla
+  papeleria.catch(() => {});
+
+  const rostro = await Camara.tomarRostro(new Float32Array(perfil.rostro));
+  if (!rostro) return false; // canceló
+
+  mensaje("Revisando tu ubicación…");
+  const [aqui, ajustes] = await Promise.all([lugar, papeleria]);
+  const metros = Camara.distancia(ajustes, aqui);
+  if (metros > ajustes.radio_metros + Math.min(aqui.precision_metros, 50)) {
+    throw Camara.aviso(`Estás a ${Math.round(metros)} m de la papelería. Solo puedes checar ahí.`);
+  }
+  const foto = await Datos.subirFoto(perfil.id, tipo, rostro.foto);
+  await Datos.checar(tipo, foto, aqui);
+}
+
+function pintarChecador(perfil, registros) {
   const ultimo = ultimoTipoHoy(registros);
-  $("saludo").textContent = `Hola, ${mayuscula(nombre)}`;
+  $("saludo").textContent = `Hola, ${mayuscula(perfil.nombre)}`;
   $("estado-hoy").textContent = SITUACION[ultimo];
 
-  const botones = SIGUIENTES[ultimo].map((tipo, i) => {
+  let botones;
+  if (!perfil.rostro) {
     const boton = crear("button", {
       type: "button",
-      class: i === 0 ? "boton grande" : "boton contorno",
+      class: "boton grande",
       alClic: () => {
-        // La salida cierra el día, así que se confirma.
-        if (tipo === "salida" && !confirm("¿Registrar tu salida? Ya no podrás checar más hoy.")) return;
-        boton.disabled = true; // evita el doble clic
-        intentar(() => Datos.checar(tipo), ACCIONES[tipo].listo);
+        boton.disabled = true;
+        intentar(() => registrarRostro(perfil), "Rostro registrado. Ya puedes checar.");
       }
-    }, icono(tipo), ACCIONES[tipo].boton);
-    return boton;
-  });
-  $("botones-checador").replaceChildren(
-    ...(botones.length ? botones : [crear("p", { class: "nota" }, "Tu jornada de hoy quedó registrada.")]));
+    }, icono("camara"), "Registrar mi rostro");
+    botones = [crear("p", { class: "nota" }, "Antes de checar por primera vez, registra tu rostro."), boton];
+  } else {
+    botones = SIGUIENTES[ultimo].map((tipo, i) => {
+      const boton = crear("button", {
+        type: "button",
+        class: i === 0 ? "boton grande" : "boton contorno",
+        alClic: () => {
+          // La salida cierra el día, así que se confirma.
+          if (tipo === "salida" && !confirm("¿Registrar tu salida? Ya no podrás checar más hoy.")) return;
+          boton.disabled = true; // evita el doble clic
+          intentar(() => checarConRostro(tipo, perfil), ACCIONES[tipo].listo);
+        }
+      }, icono(tipo), ACCIONES[tipo].boton);
+      return boton;
+    });
+    if (!botones.length) botones = [crear("p", { class: "nota" }, "Tu jornada de hoy quedó registrada.")];
+  }
+  $("botones-checador").replaceChildren(...botones);
 
   pintarLinea($("linea-empleado"), registros);
   $("avance-empleado").replaceChildren(avanceJornada(diaDeHoy(registros).trabajado || 0));
@@ -322,7 +381,7 @@ function pintarPendientes() {
 }
 
 // ---------- Dueño ----------
-function pintarResumen(nombre, registros) {
+function pintarResumen(nombre, registros, verFoto) {
   const completadas = actividadesActuales.filter((a) => a.estado === "completada").length;
   const total = actividadesActuales.length;
 
@@ -332,7 +391,7 @@ function pintarResumen(nombre, registros) {
       crear("h3", {}, mayuscula(nombre)),
       crear("span", { class: "pildora" }, SITUACION[ultimoTipoHoy(registros)]))
   );
-  pintarLinea($("linea-dueno"), registros);
+  pintarLinea($("linea-dueno"), registros, verFoto);
 
   $("resumen-hoy").replaceChildren(
     cifras([
@@ -397,12 +456,45 @@ function pintarNomina(empleados, registros) {
   );
 }
 
-function pintarEquipo(empleados) {
+function pintarEquipo(empleados, verFoto) {
   $("lista-empleados").replaceChildren(...(empleados.length
-    ? empleados.map((e) => crear("li", { class: "ficha empleado" },
-      crear("span", { class: "avatar", "aria-hidden": "true" }, e.nombre.charAt(0)),
-      crear("h3", {}, mayuscula(e.nombre))))
+    ? empleados.map((e) => {
+      const foto = e.foto_rostro && verFoto(e.foto_rostro);
+      const borrar = e.foto_rostro
+        ? crear("button", {
+          type: "button",
+          class: "boton peligro",
+          alClic: () => {
+            if (!confirm(`¿Borrar el rostro de ${mayuscula(e.nombre)}? Tendrá que registrarlo otra vez antes de checar.`)) return;
+            intentar(() => Datos.borrarRostro(e.id), "Rostro borrado");
+          }
+        }, icono("basura"), "Borrar rostro")
+        : "";
+      return crear("li", { class: "ficha empleado" },
+        foto ? miniatura(foto, `Rostro de ${e.nombre}`)
+          : crear("span", { class: "avatar", "aria-hidden": "true" }, e.nombre.charAt(0)),
+        crear("div", {},
+          crear("h3", {}, mayuscula(e.nombre)),
+          crear("p", {}, e.foto_rostro ? "Rostro registrado" : "Registrará su rostro al entrar")),
+        borrar);
+    })
     : [vacio("li", "equipo", "Todavía no hay empleados.")]));
+}
+
+// Enlaces de las fotos privadas, guardados ~50 min para no pedirlos cada 30 s.
+const enlaces = new Map();
+async function enlacesDe(rutas) {
+  const ahora = Date.now();
+  const faltan = [...new Set(rutas)].filter((r) => !(enlaces.get(r)?.vence > ahora));
+  if (faltan.length) {
+    try {
+      const nuevos = await Datos.enlacesFotos(faltan);
+      for (const [ruta, url] of Object.entries(nuevos)) enlaces.set(ruta, { url, vence: ahora + 50 * 60000 });
+    } catch (e) {
+      console.error(e); // sin fotos, pero el resto de la pantalla sí se muestra
+    }
+  }
+  return (ruta) => enlaces.get(ruta)?.url;
 }
 
 // ---------- Navegación y carga ----------
@@ -445,19 +537,21 @@ function mostrarPantalla() {
 }
 
 // Hace un cambio, muestra el resultado y vuelve a cargar.
+// Si la acción devuelve false (la persona canceló), no se muestra el mensaje de listo.
 async function intentar(accion, listo) {
   let error = "";
+  let hecho = true;
   try {
-    await accion();
+    hecho = (await accion()) !== false;
   } catch (e) {
     console.error(e);
-    // Los avisos de las reglas de la base de datos (P0001) ya vienen en español.
-    error = e.code === "P0001" ? e.message : "No se pudo guardar. Revisa tu internet e intenta de nuevo.";
+    // Los avisos de la base de datos (P0001) y de la cámara (mostrar) ya vienen en español.
+    error = e.code === "P0001" || e.mostrar ? e.message : "No se pudo guardar. Revisa tu internet e intenta de nuevo.";
   }
   await pintar();
   if (error) avisar(error);
-  else if (listo) mensaje(listo);
-  return !error;
+  else if (listo && hecho) mensaje(listo);
+  return !error && hecho;
 }
 
 function mostrarVista(rol, nombre = "") {
@@ -507,7 +601,7 @@ async function cargar(actual) {
   pintarActividades(perfil.rol);
 
   if (perfil.rol === "empleado") {
-    pintarChecador(perfil.nombre, registros);
+    pintarChecador(perfil, registros);
     pintarPendientes();
     pintarHistorial($("historial-empleado"), registros);
     return;
@@ -516,10 +610,14 @@ async function cargar(actual) {
   $("empleado").replaceChildren(...empleados.map((e) => crear("option", { value: e.id }, e.nombre)));
   $("empleado").value = empleadoElegido || "";
   if (!empleado) avisar("Todavía no hay empleados. Crea su cuenta en Supabase.");
-  pintarResumen(empleado?.nombre || "Sin empleado", registros);
-  pintarHistorial($("historial-dueno"), registros);
+  const verFoto = await enlacesDe([
+    ...registros.map((r) => r.foto), ...empleados.map((e) => e.foto_rostro)
+  ].filter(Boolean));
+  if (actual !== turno) return;
+  pintarResumen(empleado?.nombre || "Sin empleado", registros, verFoto);
+  pintarHistorial($("historial-dueno"), registros, verFoto);
   pintarNomina(empleados, deLaSemana);
-  pintarEquipo(empleados);
+  pintarEquipo(empleados, verFoto);
 }
 
 async function pintar() {
@@ -636,7 +734,8 @@ $("form-empleado").addEventListener("submit", async (evento) => {
 $("negocio").textContent = `Checador · ${CONFIG.negocio}`;
 $("horario").textContent =
   `Horario ${CONFIG.horaEntrada} – ${CONFIG.horaSalida}
-Almuerzo ${CONFIG.inicioAlmuerzo} – ${CONFIG.finAlmuerzo}`;
+Almuerzo ${CONFIG.inicioAlmuerzo} – ${CONFIG.finAlmuerzo}
+Se checa con tu rostro, dentro de la papelería`;
 actualizarReloj();
 setInterval(actualizarReloj, 1000);
 

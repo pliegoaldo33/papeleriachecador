@@ -27,19 +27,19 @@ const Datos = (() => {
       const { data } = await cliente.auth.getSession();
       if (!data.session) return null;
       const perfil = await pedir(
-        cliente.from("perfiles").select("id, nombre, rol").eq("id", data.session.user.id).maybeSingle()
+        cliente.from("perfiles").select("id, nombre, rol, rostro").eq("id", data.session.user.id).maybeSingle()
       );
       return perfil || { rol: "sin_perfil" };
     },
 
     async empleados() {
-      return pedir(cliente.from("perfiles").select("id, nombre").eq("rol", "empleado").order("nombre"));
+      return pedir(cliente.from("perfiles").select("id, nombre, foto_rostro").eq("rol", "empleado").order("nombre"));
     },
 
     // Los últimos registros, del más antiguo al más reciente.
     async registros(empleadoId) {
       const filas = await pedir(
-        cliente.from("registros").select("tipo, momento, fecha")
+        cliente.from("registros").select("tipo, momento, fecha, foto")
           .eq("empleado_id", empleadoId).order("momento", { ascending: false }).limit(200)
       );
       return filas.reverse();
@@ -58,9 +58,36 @@ const Datos = (() => {
       return pedir(cliente.rpc("crear_empleado", { nombre, correo, contrasena }));
     },
 
-    // La hora y el empleado los pone el servidor.
-    async checar(tipo) {
-      await pedir(cliente.from("registros").insert({ tipo }));
+    // La hora y el empleado los pone el servidor; también revisa la foto y la ubicación.
+    async checar(tipo, foto, lugar) {
+      await pedir(cliente.from("registros").insert({ tipo, foto, ...lugar }));
+    },
+
+    // Ubicación de la papelería y radio permitido.
+    async ajustes() {
+      return pedir(cliente.from("ajustes").select("latitud, longitud, radio_metros").single());
+    },
+
+    // Sube una foto a la carpeta del empleado y devuelve su ruta.
+    async subirFoto(empleadoId, nombre, imagen) {
+      const ruta = `${empleadoId}/${Date.now()}-${nombre}.jpg`;
+      await pedir(cliente.storage.from("fotos").upload(ruta, imagen, { contentType: "image/jpeg" }));
+      return ruta;
+    },
+
+    async registrarRostro(descriptor, foto) {
+      await pedir(cliente.rpc("registrar_rostro", { descriptor: Array.from(descriptor), foto }));
+    },
+
+    async borrarRostro(empleadoId) {
+      await pedir(cliente.rpc("borrar_rostro", { empleado: empleadoId }));
+    },
+
+    // Enlaces temporales (1 hora) para ver fotos privadas. Devuelve { ruta: enlace }.
+    async enlacesFotos(rutas) {
+      if (!rutas.length) return {};
+      const filas = await pedir(cliente.storage.from("fotos").createSignedUrls(rutas, 3600));
+      return Object.fromEntries(filas.filter((f) => f.signedUrl).map((f) => [f.path, f.signedUrl]));
     },
 
     async actividades(empleadoId) {
