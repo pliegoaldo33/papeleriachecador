@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#831843">
+  <title>Checador de la papelería</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" hidden>
+    <symbol id="i-lapiz" viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16zM14 7l3 3"/></symbol>
+    <symbol id="i-reloj" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-lista" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+    <symbol id="i-calendario" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></symbol>
+    <symbol id="i-pendiente" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/></symbol>
+    <symbol id="i-en_curso" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/></symbol>
+    <symbol id="i-completada" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></symbol>
+    <symbol id="i-entrada" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 012 2v12a2 2 0 01-2 2h-4M10 8l4 4-4 4M14 12H3"/></symbol>
+    <symbol id="i-inicio_almuerzo" viewBox="0 0 24 24"><path d="M5 9h12v5a5 5 0 01-5 5h-2a5 5 0 01-5-5zM17 11h1a2.5 2.5 0 010 5h-1.5M8 3v3M12 3v3"/></symbol>
+    <symbol id="i-fin_almuerzo" viewBox="0 0 24 24"><path d="M9 14l-5-5 5-5M4 9h10a6 6 0 010 12h-3"/></symbol>
+    <symbol id="i-salida" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 00-2 2v12a2 2 0 002 2h4M16 8l4 4-4 4M20 12H9"/></symbol>
+    <symbol id="i-basura" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-flecha" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  </svg>
+
+  <a class="saltar" href="#contenido" id="saltar">Saltar al contenido</a>
+
+  <header class="barra">
+    <div class="contenedor barra-fila">
+      <div class="marca">
+        <span class="marca-sello" aria-hidden="true"><svg class="icono"><use href="#i-lapiz"/></svg></span>
+        <h1 id="negocio">Checador</h1>
+      </div>
+      <div id="sesion" class="sesion" hidden>
+        <span id="inicial" class="avatar" aria-hidden="true"></span>
+        <span id="quien" class="quien"></span>
+        <button type="button" class="boton fantasma" id="salir">
+          <svg class="icono" aria-hidden="true"><use href="#i-salida"/></svg><span>Salir</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="nav-empleado" class="navegacion" aria-label="Secciones" hidden>
+    <div class="contenedor">
+      <a href="#checador"><svg class="icono" aria-hidden="true"><use href="#i-reloj"/></svg><span>Checador</span></a>
+      <a href="#actividades"><svg class="icono" aria-hidden="true"><use href="#i-lista"/></svg><span>Actividades</span><span id="contador" class="contador" hidden></span></a>
+      <a href="#horas"><svg class="icono" aria-hidden="true"><use href="#i-calendario"/></svg><span>Mis horas</span></a>
+    </div>
+  </nav>
+
+  <nav id="nav-dueno" class="navegacion" aria-label="Secciones" hidden>
+    <div class="contenedor">
+      <a href="#hoy"><svg class="icono" aria-hidden="true"><use href="#i-reloj"/></svg><span>Hoy</span></a>
+      <a href="#actividades"><svg class="icono" aria-hidden="true"><use href="#i-lista"/></svg><span>Actividades</span></a>
+      <a href="#historial"><svg class="icono" aria-hidden="true"><use href="#i-calendario"/></svg><span>Historial</span></a>
+    </div>
+  </nav>
+
+  <main id="contenido" class="contenedor" tabindex="-1">
+    <p id="cargando" class="cargando">Cargando…</p>
+    <p id="aviso" class="aviso" role="alert" hidden></p>
+
+    <div id="vista-acceso" class="acceso" hidden>
+      <form id="form-acceso" class="acceso-formulario">
+        <h2>Iniciar sesión</h2>
+        <label for="correo">Correo</label>
+        <input id="correo" name="correo" type="email" required autocomplete="username">
+        <label for="contrasena">Contraseña</label>
+        <div class="con-boton">
+          <input id="contrasena" name="contrasena" type="password" required autocomplete="current-password">
+          <button type="button" id="ver-contrasena" class="boton texto" aria-pressed="false" aria-controls="contrasena">Mostrar</button>
+        </div>
+        <button type="submit" class="boton grande">Entrar</button>
+      </form>
+    </div>
+
+    <div id="vista-empleado" hidden>
+      <section data-pantalla="checador">
+        <h2 id="saludo" class="encabezado"></h2>
+        <div class="tablero">
+          <article class="tarjeta destacada">
+            <p id="fecha-hoy" class="fecha"></p>
+            <p id="reloj" class="reloj"></p>
+            <p id="estado-hoy" class="pildora" role="status"></p>
+            <div id="botones-checador" class="acciones-checador"></div>
+            <p id="horario" class="horario"></p>
+          </article>
+
+          <article class="tarjeta">
+            <h3>Tu día</h3>
+            <ol id="linea-empleado" class="linea"></ol>
+            <div id="avance-empleado"></div>
+          </article>
+        </div>
+        <a id="pendientes" class="tarjeta enlace" href="#actividades"></a>
+      </section>
+
+      <section data-pantalla="actividades">
+        <h2 class="encabezado">Mis actividades</h2>
+        <div id="filtros-empleado" class="filtros" role="group" aria-label="Filtrar actividades"></div>
+        <ul id="actividades-empleado" class="rejilla"></ul>
+      </section>
+
+      <section data-pantalla="horas">
+        <h2 class="encabezado">Mis horas</h2>
+        <div id="historial-empleado"></div>
+      </section>
+    </div>
+
+    <div id="vista-dueno" hidden>
+      <div id="selector-empleado" class="selector" hidden>
+        <label for="empleado">Viendo a</label>
+        <select id="empleado"></select>
+      </div>
+
+      <section data-pantalla="hoy">
+        <h2 class="encabezado">Asignar una actividad</h2>
+        <form id="form-actividad" class="buscador">
+          <div class="campo">
+            <label for="titulo">Actividad</label>
+            <input id="titulo" name="titulo" required maxlength="80" autocomplete="off" placeholder="Ej. Surtir cuadernos">
+          </div>
+          <div class="campo">
+            <label for="descripcion">Detalles (opcional)</label>
+            <input id="descripcion" name="descripcion" maxlength="500" autocomplete="off" placeholder="Ej. Estante del fondo">
+          </div>
+          <button type="submit" class="boton grande">Asignar</button>
+        </form>
+
+        <div class="tablero">
+          <article class="tarjeta">
+            <div id="persona" class="persona"></div>
+            <ol id="linea-dueno" class="linea"></ol>
+          </article>
+          <article class="tarjeta">
+            <h3>Resumen de hoy</h3>
+            <div id="resumen-hoy"></div>
+          </article>
+        </div>
+      </section>
+
+      <section data-pantalla="actividades">
+        <h2 class="encabezado">Actividades asignadas</h2>
+        <div id="filtros-dueno" class="filtros" role="group" aria-label="Filtrar actividades"></div>
+        <ul id="actividades-dueno" class="rejilla"></ul>
+      </section>
+
+      <section data-pantalla="historial">
+        <h2 class="encabezado">Historial de horas</h2>
+        <div id="historial-dueno"></div>
+      </section>
+    </div>
+  </main>
+
+  <p id="mensaje" class="mensaje" role="status"></p>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="datos.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+// Guarda y lee la información en Supabase.
+const Datos = (() => {
+  // Si no hay internet, la librería no carga y la app muestra un aviso.
+  const cliente = window.supabase?.createClient(CONFIG.supabaseUrl, CONFIG.supabaseClave);
+
+  // Devuelve los datos o lanza el error para que la app lo muestre.
+  const pedir = async (consulta) => {
+    const { data, error } = await consulta;
+    if (error) throw error;
+    return data;
+  };
+
+  return {
+    disponible: Boolean(cliente),
+
+    async iniciarSesion(correo, contrasena) {
+      const { error } = await cliente.auth.signInWithPassword({ email: correo, password: contrasena });
+      if (error) throw error;
+    },
+
+    async cerrarSesion() {
+      await cliente.auth.signOut({ scope: "local" });
+    },
+
+    // null si nadie ha iniciado sesión.
+    async perfilActual() {
+      const { data } = await cliente.auth.getSession();
+      if (!data.session) return null;
+      const perfil = await pedir(
+        cliente.from("perfiles").select("id, nombre, rol").eq("id", data.session.user.id).maybeSingle()
+      );
+      return perfil || { rol: "sin_perfil" };
+    },
+
+    async empleados() {
+      return pedir(cliente.from("perfiles").select("id, nombre").eq("rol", "empleado").order("nombre"));
+    },
+
+    // Los últimos registros, del más antiguo al más reciente.
+    async registros(empleadoId) {
+      const filas = await pedir(
+        cliente.from("registros").select("tipo, momento")
+          .eq("empleado_id", empleadoId).order("momento", { ascending: false }).limit(200)
+      );
+      return filas.reverse();
+    },
+
+    // La hora y el empleado los pone el servidor.
+    async checar(tipo) {
+      await pedir(cliente.from("registros").insert({ tipo }));
+    },
+
+    async actividades(empleadoId) {
+      return pedir(
+        cliente.from("actividades").select("id, titulo, descripcion, estado")
+          .eq("empleado_id", empleadoId).order("creada", { ascending: false })
+      );
+    },
+
+    async crearActividad(empleadoId, titulo, descripcion) {
+      await pedir(cliente.from("actividades").insert({ empleado_id: empleadoId, titulo, descripcion }));
+    },
+
+    async cambiarEstado(id, estado) {
+      await pedir(cliente.from("actividades").update({ estado }).eq("id", id));
+    },
+
+    async borrarActividad(id) {
+      await pedir(cliente.from("actividades").delete().eq("id", id));
+    }
+  };
+})();
