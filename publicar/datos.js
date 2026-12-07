@@ -39,10 +39,23 @@ const Datos = (() => {
     // Los últimos registros, del más antiguo al más reciente.
     async registros(empleadoId) {
       const filas = await pedir(
-        cliente.from("registros").select("tipo, momento")
+        cliente.from("registros").select("tipo, momento, fecha")
           .eq("empleado_id", empleadoId).order("momento", { ascending: false }).limit(200)
       );
       return filas.reverse();
+    },
+
+    // Registros de todos los empleados entre dos fechas (AAAA-MM-DD), para la nómina.
+    async registrosEntre(desde, hasta) {
+      return pedir(
+        cliente.from("registros").select("empleado_id, tipo, momento, fecha")
+          .gte("fecha", desde).lte("fecha", hasta).order("momento")
+      );
+    },
+
+    // Solo el dueño puede hacerlo; la base de datos lo revisa.
+    async crearEmpleado(nombre, correo, contrasena) {
+      return pedir(cliente.rpc("crear_empleado", { nombre, correo, contrasena }));
     },
 
     // La hora y el empleado los pone el servidor.

@@ -68,6 +68,8 @@ const duracion = (ms) => {
   const minutos = Math.max(0, Math.floor(ms / 60000));
   return `${Math.floor(minutos / 60)} h ${String(minutos % 60).padStart(2, "0")} min`;
 };
+const dinero = (pesos) =>
+  pesos.toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
 const aMinutos = (texto) => {
   const [h, m] = texto.split(":").map(Number);
   return h * 60 + m;
@@ -79,11 +81,22 @@ const JORNADA = 60000 * (
   (aMinutos(CONFIG.finAlmuerzo) - aMinutos(CONFIG.inicioAlmuerzo))
 );
 
+// Semana de lunes a domingo; 0 es la actual, -1 la anterior…
+function semana(desplazada = 0) {
+  const lunes = new Date();
+  lunes.setHours(12, 0, 0, 0);
+  lunes.setDate(lunes.getDate() - ((lunes.getDay() + 6) % 7) + 7 * desplazada);
+  const domingo = new Date(lunes);
+  domingo.setDate(lunes.getDate() + 6);
+  return { lunes, domingo, desde: claveDia(lunes), hasta: claveDia(domingo) };
+}
+
 // Agrupa los registros por día y calcula las horas trabajadas.
+// El día lo decide el servidor (columna fecha), con la hora de México.
 function porDia(registros) {
   const dias = new Map();
   for (const registro of registros) {
-    const clave = claveDia(new Date(registro.momento));
+    const clave = registro.fecha || claveDia(new Date(registro.momento));
     if (!dias.has(clave)) dias.set(clave, {});
     dias.get(clave)[registro.tipo] = registro.momento;
   }
@@ -172,9 +185,9 @@ function pintarHistorial(contenedor, registros) {
     return;
   }
 
-  const lunes = new Date();
-  lunes.setDate(lunes.getDate() - ((lunes.getDay() + 6) % 7));
-  const semana = dias.filter((d) => d.clave >= claveDia(lunes));
+  const { desde } = semana();
+  const estaSemana = dias.filter((d) => d.clave >= desde);
+  const trabajados = estaSemana.filter((d) => d.marcas.entrada).length;
 
   const encabezados = ["Día", "Entrada", "Almuerzo", "Salida", "Trabajado"];
   const filas = dias.slice(0, 14).map(({ clave, marcas, trabajado }) => {
@@ -194,9 +207,10 @@ function pintarHistorial(contenedor, registros) {
 
   contenedor.replaceChildren(
     cifras([
-      ["Horas esta semana", duracion(semana.reduce((suma, d) => suma + (d.trabajado || 0), 0))],
-      ["Días trabajados", String(semana.filter((d) => d.marcas.entrada).length)],
-      ["Retardos", String(semana.filter((d) => d.marcas.entrada && esRetardo(d.marcas.entrada)).length)]
+      ["Horas esta semana", duracion(estaSemana.reduce((suma, d) => suma + (d.trabajado || 0), 0))],
+      ["Días trabajados", String(trabajados)],
+      ["Retardos", String(estaSemana.filter((d) => d.marcas.entrada && esRetardo(d.marcas.entrada)).length)],
+      ["Pago esta semana", dinero(trabajados * CONFIG.pagoPorDia)]
     ]),
     crear("table", {},
       crear("thead", {}, crear("tr", {}, ...encabezados.map((t) => crear("th", { scope: "col" }, t)))),
@@ -330,10 +344,73 @@ function pintarResumen(nombre, registros) {
   );
 }
 
+// Horas y pago de cada empleado en la semana elegida.
+let semanaDesplazada = 0;
+
+function pintarNomina(empleados, registros) {
+  const { lunes, domingo } = semana(semanaDesplazada);
+  const formato = (fecha, conAno) => fecha.toLocaleDateString("es-MX",
+    { day: "numeric", month: "short", ...(conAno && { year: "numeric" }) });
+  $("semana-texto").textContent =
+    `${semanaDesplazada === 0 ? "Esta semana · " : ""}${formato(lunes)} – ${formato(domingo, true)}`;
+  $("semana-siguiente").disabled = semanaDesplazada === 0;
+
+  if (!empleados.length) {
+    $("nomina").replaceChildren(vacio("div", "equipo", "Todavía no hay empleados. Crea sus cuentas en Equipo."));
+    return;
+  }
+
+  const hoy = claveDia(new Date());
+  const encabezados = ["Empleado", "Días trabajados", "Horas", "Retardos", "Pago"];
+  let totalDias = 0;
+
+  const filas = empleados.map((empleado) => {
+    const dias = porDia(registros.filter((r) => r.empleado_id === empleado.id))
+      .filter((d) => d.marcas.entrada);
+    const sinSalida = dias.filter((d) => !d.marcas.salida && d.clave !== hoy).length;
+    const horas = dias.reduce((suma, d) => suma + (d.trabajado || 0), 0);
+    totalDias += dias.length;
+
+    const valores = [
+      mayuscula(empleado.nombre),
+      crear("span", {}, String(dias.length),
+        sinSalida ? crear("span", { class: "retardo" }, ` · ${sinSalida} sin salida`) : ""),
+      duracion(horas),
+      String(dias.filter((d) => esRetardo(d.marcas.entrada)).length),
+      crear("strong", {}, dinero(dias.length * CONFIG.pagoPorDia))
+    ];
+    return crear("tr", {}, ...valores.map((v, i) => crear("td", { "data-label": encabezados[i] }, v)));
+  });
+
+  $("nomina").replaceChildren(
+    cifras([
+      ["Total a pagar", dinero(totalDias * CONFIG.pagoPorDia)],
+      ["Días pagados", String(totalDias)],
+      ["Pago por día", dinero(CONFIG.pagoPorDia)]
+    ]),
+    crear("table", {},
+      crear("thead", {}, crear("tr", {}, ...encabezados.map((t) => crear("th", { scope: "col" }, t)))),
+      crear("tbody", {}, ...filas)
+    ),
+    crear("p", { class: "nota ayuda" },
+      `Se pagan ${dinero(CONFIG.pagoPorDia)} por cada día con entrada registrada. Los retardos no se descuentan.`)
+  );
+}
+
+function pintarEquipo(empleados) {
+  $("lista-empleados").replaceChildren(...(empleados.length
+    ? empleados.map((e) => crear("li", { class: "ficha empleado" },
+      crear("span", { class: "avatar", "aria-hidden": "true" }, e.nombre.charAt(0)),
+      crear("h3", {}, mayuscula(e.nombre))))
+    : [vacio("li", "equipo", "Todavía no hay empleados.")]));
+}
+
 // ---------- Navegación y carga ----------
 let empleadoElegido = null; // a quién está viendo el dueño
 let turno = 0; // evita que una carga vieja pise a una más nueva
 let rolVisible = null;
+let cuantosEmpleados = 0;
+const PANTALLAS_GENERALES = ["nomina", "equipo"]; // no dependen del empleado elegido
 let relojMensaje;
 
 function avisar(texto) {
@@ -359,6 +436,8 @@ function mostrarPantalla() {
   const pedida = location.hash.slice(1);
   const actual = pantallas.find((p) => p.dataset.pantalla === pedida) || pantallas[0];
   pantallas.forEach((p) => { p.hidden = p !== actual; });
+  $("selector-empleado").hidden =
+    cuantosEmpleados < 2 || PANTALLAS_GENERALES.includes(actual.dataset.pantalla);
   $(`nav-${rolVisible}`).querySelectorAll("a").forEach((enlace) => {
     if (enlace.hash === `#${actual.dataset.pantalla}`) enlace.setAttribute("aria-current", "page");
     else enlace.removeAttribute("aria-current");
@@ -372,7 +451,8 @@ async function intentar(accion, listo) {
     await accion();
   } catch (e) {
     console.error(e);
-    error = "No se pudo guardar. Revisa tu internet e intenta de nuevo.";
+    // Los avisos de las reglas de la base de datos (P0001) ya vienen en español.
+    error = e.code === "P0001" ? e.message : "No se pudo guardar. Revisa tu internet e intenta de nuevo.";
   }
   await pintar();
   if (error) avisar(error);
@@ -413,10 +493,14 @@ async function cargar(actual) {
     empleadoElegido = empleado?.id || null;
   }
 
-  const [registros, actividades] = empleado
-    ? await Promise.all([Datos.registros(empleado.id), Datos.actividades(empleado.id)])
-    : [[], []];
+  const { desde, hasta } = semana(semanaDesplazada);
+  const [registros, actividades, deLaSemana] = await Promise.all([
+    empleado ? Datos.registros(empleado.id) : [],
+    empleado ? Datos.actividades(empleado.id) : [],
+    perfil.rol === "dueno" ? Datos.registrosEntre(desde, hasta) : []
+  ]);
   if (actual !== turno) return;
+  cuantosEmpleados = empleados.length;
 
   actividadesActuales = actividades;
   mostrarVista(perfil.rol, perfil.nombre);
@@ -429,12 +513,13 @@ async function cargar(actual) {
     return;
   }
 
-  $("selector-empleado").hidden = empleados.length < 2;
   $("empleado").replaceChildren(...empleados.map((e) => crear("option", { value: e.id }, e.nombre)));
   $("empleado").value = empleadoElegido || "";
   if (!empleado) avisar("Todavía no hay empleados. Crea su cuenta en Supabase.");
   pintarResumen(empleado?.nombre || "Sin empleado", registros);
   pintarHistorial($("historial-dueno"), registros);
+  pintarNomina(empleados, deLaSemana);
+  pintarEquipo(empleados);
 }
 
 async function pintar() {
@@ -504,6 +589,7 @@ $("form-acceso").addEventListener("submit", async (evento) => {
 $("salir").addEventListener("click", async () => {
   await Datos.cerrarSesion();
   empleadoElegido = null;
+  semanaDesplazada = 0;
   filtros.empleado = filtros.dueno = "todas";
   history.replaceState(null, "", location.pathname + location.search);
   pintar();
@@ -525,6 +611,25 @@ $("form-actividad").addEventListener("submit", async (evento) => {
   const guardado = await intentar(() =>
     Datos.crearActividad(empleadoElegido, titulo, formulario.descripcion.value.trim()), "Actividad asignada");
   if (guardado) formulario.reset(); // si falló, no se pierde lo escrito
+  boton.disabled = false;
+});
+
+$("semana-anterior").addEventListener("click", () => { semanaDesplazada--; pintar(); });
+$("semana-siguiente").addEventListener("click", () => {
+  semanaDesplazada = Math.min(0, semanaDesplazada + 1);
+  pintar();
+});
+
+$("form-empleado").addEventListener("submit", async (evento) => {
+  evento.preventDefault();
+  const formulario = evento.target;
+  const nombre = formulario.nombre.value.trim();
+  const boton = formulario.querySelector("button");
+  boton.disabled = true;
+  const guardado = await intentar(async () => {
+    empleadoElegido = await Datos.crearEmpleado(nombre, formulario.correo.value.trim(), formulario.contrasena.value);
+  }, `Cuenta creada para ${nombre}`);
+  if (guardado) formulario.reset();
   boton.disabled = false;
 });
 

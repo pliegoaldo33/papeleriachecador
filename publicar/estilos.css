@@ -230,6 +230,14 @@ td:first-child::before { content: none; }
 .persona h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
 .persona > div { min-width: 0; }
 
+/* ---------- Nómina y equipo ---------- */
+.semana { display: flex; align-items: center; gap: 12px; max-width: 460px; margin-bottom: 16px; }
+.semana .boton { width: 48px; padding: 0; }
+.semana-texto { flex: 1; font-weight: 700; text-align: center; }
+.ayuda { margin: -8px 0 28px; font-size: 0.875rem; }
+#nomina .ayuda { margin: 12px 0 0; }
+.ficha.empleado { flex-direction: row; align-items: center; border-top: 1px solid var(--borde); }
+
 /* ---------- Acceso ---------- */
 .acceso { position: relative; max-width: 420px; margin: 16px auto 0; border: 2px solid var(--rosa-200); border-radius: 24px; background: var(--superficie); box-shadow: var(--sombra); }
 /* Detalles rosas en dos esquinas */
@@ -287,6 +295,7 @@ td:first-child::before { content: none; }
   .tarjeta { padding: 24px; }
   .buscador { grid-template-columns: 1fr 1.3fr auto; }
   .buscador .grande { min-width: 150px; }
+  .buscador.alta { grid-template-columns: 1fr 1.2fr 1fr auto; }
 
   .acceso { margin-top: 48px; }
   .acceso-formulario { padding: 40px; }
