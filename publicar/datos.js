@@ -33,7 +33,7 @@ const Datos = (() => {
     },
 
     async empleados() {
-      return pedir(cliente.from("perfiles").select("id, nombre, foto_rostro").eq("rol", "empleado").order("nombre"));
+      return pedir(cliente.from("perfiles").select("id, nombre, foto_rostro, activo").eq("rol", "empleado").order("nombre"));
     },
 
     // Los últimos registros, del más antiguo al más reciente.
@@ -77,6 +77,11 @@ const Datos = (() => {
 
     async registrarRostro(descriptor, foto) {
       await pedir(cliente.rpc("registrar_rostro", { descriptor: Array.from(descriptor), foto }));
+    },
+
+    // Le quita el acceso; sus registros se conservan.
+    async eliminarEmpleado(empleadoId) {
+      await pedir(cliente.rpc("eliminar_empleado", { empleado: empleadoId }));
     },
 
     async borrarRostro(empleadoId) {

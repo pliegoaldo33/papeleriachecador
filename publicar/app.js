@@ -431,7 +431,8 @@ function pintarNomina(empleados, registros) {
     totalDias += dias.length;
 
     const valores = [
-      mayuscula(empleado.nombre),
+      crear("span", {}, mayuscula(empleado.nombre),
+        empleado.activo ? "" : crear("span", { class: "nota" }, " · dado de baja")),
       crear("span", {}, String(dias.length),
         sinSalida ? crear("span", { class: "retardo" }, ` · ${sinSalida} sin salida`) : ""),
       duracion(horas),
@@ -460,23 +461,37 @@ function pintarEquipo(empleados, verFoto) {
   $("lista-empleados").replaceChildren(...(empleados.length
     ? empleados.map((e) => {
       const foto = e.foto_rostro && verFoto(e.foto_rostro);
-      const borrar = e.foto_rostro
+      const nombre = mayuscula(e.nombre);
+      const borrarRostro = e.foto_rostro
         ? crear("button", {
           type: "button",
           class: "boton peligro",
           alClic: () => {
-            if (!confirm(`¿Borrar el rostro de ${mayuscula(e.nombre)}? Tendrá que registrarlo otra vez antes de checar.`)) return;
+            if (!confirm(`¿Borrar el rostro de ${nombre}? Tendrá que registrarlo otra vez antes de checar.`)) return;
             intentar(() => Datos.borrarRostro(e.id), "Rostro borrado");
           }
-        }, icono("basura"), "Borrar rostro")
+        }, icono("camara"), "Borrar rostro")
         : "";
+      const eliminar = crear("button", {
+        type: "button",
+        class: "boton peligro",
+        alClic: (evento) => {
+          if (!confirm(`¿Eliminar a ${nombre}?
+
+Ya no podrá entrar a la app ni checar. ` +
+            "Sus horas registradas se conservan para la nómina. Esto no se puede deshacer.")) return;
+          evento.currentTarget.disabled = true;
+          if (empleadoElegido === e.id) empleadoElegido = null;
+          intentar(() => Datos.eliminarEmpleado(e.id), `${nombre} fue eliminado`);
+        }
+      }, icono("basura"), "Eliminar");
       return crear("li", { class: "ficha empleado" },
         foto ? miniatura(foto, `Rostro de ${e.nombre}`)
           : crear("span", { class: "avatar", "aria-hidden": "true" }, e.nombre.charAt(0)),
         crear("div", {},
           crear("h3", {}, mayuscula(e.nombre)),
           crear("p", {}, e.foto_rostro ? "Rostro registrado" : "Registrará su rostro al entrar")),
-        borrar);
+        crear("div", { class: "acciones-empleado" }, borrarRostro, eliminar));
     })
     : [vacio("li", "equipo", "Todavía no hay empleados.")]));
 }
@@ -581,8 +596,10 @@ async function cargar(actual) {
 
   let empleado = perfil;
   let empleados = [];
+  let todos = []; // incluye a los dados de baja, para la nómina
   if (perfil.rol === "dueno") {
-    empleados = await Datos.empleados();
+    todos = await Datos.empleados();
+    empleados = todos.filter((e) => e.activo);
     empleado = empleados.find((e) => e.id === empleadoElegido) || empleados[0];
     empleadoElegido = empleado?.id || null;
   }
@@ -609,14 +626,15 @@ async function cargar(actual) {
 
   $("empleado").replaceChildren(...empleados.map((e) => crear("option", { value: e.id }, e.nombre)));
   $("empleado").value = empleadoElegido || "";
-  if (!empleado) avisar("Todavía no hay empleados. Crea su cuenta en Supabase.");
+  if (!empleado) avisar("Todavía no hay empleados. Crea sus cuentas en Equipo.");
   const verFoto = await enlacesDe([
     ...registros.map((r) => r.foto), ...empleados.map((e) => e.foto_rostro)
   ].filter(Boolean));
   if (actual !== turno) return;
   pintarResumen(empleado?.nombre || "Sin empleado", registros, verFoto);
   pintarHistorial($("historial-dueno"), registros, verFoto);
-  pintarNomina(empleados, deLaSemana);
+  // En la nómina salen también los dados de baja que trabajaron esa semana.
+  pintarNomina(todos.filter((e) => e.activo || deLaSemana.some((r) => r.empleado_id === e.id)), deLaSemana);
   pintarEquipo(empleados, verFoto);
 }
 
