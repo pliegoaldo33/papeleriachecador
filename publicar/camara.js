@@ -162,5 +162,26 @@ const Camara = (() => {
     return 2 * 6371000 * Math.asin(Math.sqrt(h));
   }
 
-  return { aviso, tomarRostro, ubicacion, distancia, cargarModelos };
+  // Achica una foto del teléfono a JPEG de menos de ~450 KB, ya enderezada.
+  async function reducirFoto(archivo) {
+    let imagen;
+    try {
+      imagen = await createImageBitmap(archivo, { imageOrientation: "from-image" });
+    } catch (e) {
+      console.error(e);
+      throw aviso("No se pudo abrir esa foto. Toma otra o elige una distinta.");
+    }
+    const lienzo = document.createElement("canvas");
+    for (const [lado, calidad] of [[1280, 0.75], [1024, 0.6], [800, 0.5]]) {
+      const escala = Math.min(1, lado / Math.max(imagen.width, imagen.height));
+      lienzo.width = Math.round(imagen.width * escala);
+      lienzo.height = Math.round(imagen.height * escala);
+      lienzo.getContext("2d").drawImage(imagen, 0, 0, lienzo.width, lienzo.height);
+      const blob = await new Promise((listo) => lienzo.toBlob(listo, "image/jpeg", calidad));
+      if (blob && blob.size <= 450000) return blob;
+    }
+    throw aviso("La foto es demasiado grande. Intenta con otra.");
+  }
+
+  return { aviso, tomarRostro, ubicacion, distancia, cargarModelos, reducirFoto };
 })();

@@ -97,13 +97,20 @@ const Datos = (() => {
 
     async actividades(empleadoId) {
       return pedir(
-        cliente.from("actividades").select("id, titulo, descripcion, estado")
+        cliente.from("actividades").select("id, titulo, descripcion, estado, evidencia")
           .eq("empleado_id", empleadoId).order("creada", { ascending: false })
       );
     },
 
     async crearActividad(empleadoId, titulo, descripcion) {
       await pedir(cliente.from("actividades").insert({ empleado_id: empleadoId, titulo, descripcion }));
+    },
+
+    // Sube la foto de evidencia y marca la actividad como completada.
+    // La base de datos no deja completarla si la foto no existe.
+    async completarActividad(id, empleadoId, foto) {
+      const evidencia = await this.subirFoto(empleadoId, "evidencia", foto);
+      await pedir(cliente.from("actividades").update({ estado: "completada", evidencia }).eq("id", id));
     },
 
     async cambiarEstado(id, estado) {

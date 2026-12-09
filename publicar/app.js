@@ -239,6 +239,63 @@ function pintarHistorial(contenedor, registros, verFoto = null) {
 // ---------- Actividades ----------
 const filtros = { empleado: "todas", dueno: "todas" };
 let actividadesActuales = [];
+let perfilVisible = null; // quien inició sesión
+let verFotoActividades = () => null;
+const evidencias = new Map(); // fotos elegidas que aún no se suben: id → { foto, url }
+
+// Foto de evidencia grande, sin voltear; al tocarla se abre completa.
+function fotoEvidencia(enlace, texto) {
+  if (!enlace) return "";
+  return crear("a", { class: "evidencia", href: enlace, target: "_blank", rel: "noopener", "aria-label": `Ver foto: ${texto}` },
+    crear("img", { src: enlace, alt: "", loading: "lazy" }));
+}
+
+// El empleado toma la foto; hasta entonces el botón de completar no se activa.
+function completarConEvidencia(a) {
+  const elegida = evidencias.get(a.id);
+  const entrada = crear("input", { type: "file", accept: "image/*", capture: "environment", hidden: "" });
+  entrada.addEventListener("change", async () => {
+    const archivo = entrada.files[0];
+    if (!archivo) return;
+    try {
+      const foto = await Camara.reducirFoto(archivo);
+      if (evidencias.has(a.id)) URL.revokeObjectURL(evidencias.get(a.id).url);
+      evidencias.set(a.id, { foto, url: URL.createObjectURL(foto) });
+      avisar("");
+    } catch (e) {
+      console.error(e);
+      avisar(e.mostrar ? e.message : "No se pudo abrir esa foto.");
+    }
+    pintarActividades("empleado");
+    $(`completar-${a.id}`)?.focus();
+  });
+
+  const tomar = crear("button", { type: "button", class: "boton contorno", alClic: () => entrada.click() },
+    icono("camara"), elegida ? "Cambiar foto" : "Tomar foto de evidencia");
+
+  const completar = crear("button", {
+    type: "button",
+    id: `completar-${a.id}`,
+    class: "boton",
+    disabled: !elegida,
+    "aria-describedby": elegida ? false : `falta-${a.id}`,
+    alClic: (evento) => {
+      evento.currentTarget.disabled = true;
+      intentar(async () => {
+        await Datos.completarActividad(a.id, perfilVisible.id, elegida.foto);
+        URL.revokeObjectURL(elegida.url);
+        evidencias.delete(a.id);
+      }, "Actividad completada");
+    }
+  }, icono("completada"), "Marcar completada");
+
+  return [
+    elegida
+      ? crear("figure", { class: "evidencia previa" }, crear("img", { src: elegida.url, alt: "Foto de evidencia elegida" }))
+      : crear("p", { class: "nota falta", id: `falta-${a.id}` }, "Toma una foto de lo que hiciste para poder completarla."),
+    entrada, tomar, completar
+  ];
+}
 
 function pintarActividades(rol) {
   const esDueno = rol === "dueno";
@@ -287,7 +344,7 @@ function pintarActividades(rol) {
     } else if (a.estado === "pendiente") {
       accion = boton("Empezar", "", mover(a.id, "en_curso", "Actividad en curso"));
     } else if (a.estado === "en_curso") {
-      accion = boton("Marcar completada", "", mover(a.id, "completada", "Actividad completada"));
+      accion = completarConEvidencia(a);
     } else {
       accion = boton("Regresar a en curso", "contorno", mover(a.id, "en_curso", "Actividad en curso"));
     }
@@ -296,7 +353,8 @@ function pintarActividades(rol) {
       crear("span", { class: `etiqueta ${a.estado}` }, icono(a.estado), ESTADOS[a.estado]),
       crear("h3", {}, a.titulo),
       a.descripcion ? crear("p", {}, a.descripcion) : "",
-      accion
+      a.evidencia ? fotoEvidencia(verFotoActividades(a.evidencia), `Evidencia de ${a.titulo}`) : "",
+      ...[accion].flat()
     );
   }));
 }
@@ -613,7 +671,16 @@ async function cargar(actual) {
   if (actual !== turno) return;
   cuantosEmpleados = empleados.length;
 
+  // Enlaces de todas las fotos privadas que se van a mostrar.
+  const verFoto = await enlacesDe([
+    ...actividades.map((a) => a.evidencia),
+    ...(perfil.rol === "dueno" ? [...registros.map((r) => r.foto), ...empleados.map((e) => e.foto_rostro)] : [])
+  ].filter(Boolean));
+  if (actual !== turno) return;
+
+  perfilVisible = perfil;
   actividadesActuales = actividades;
+  verFotoActividades = verFoto;
   mostrarVista(perfil.rol, perfil.nombre);
   pintarActividades(perfil.rol);
 
@@ -627,10 +694,6 @@ async function cargar(actual) {
   $("empleado").replaceChildren(...empleados.map((e) => crear("option", { value: e.id }, e.nombre)));
   $("empleado").value = empleadoElegido || "";
   if (!empleado) avisar("Todavía no hay empleados. Crea sus cuentas en Equipo.");
-  const verFoto = await enlacesDe([
-    ...registros.map((r) => r.foto), ...empleados.map((e) => e.foto_rostro)
-  ].filter(Boolean));
-  if (actual !== turno) return;
   pintarResumen(empleado?.nombre || "Sin empleado", registros, verFoto);
   pintarHistorial($("historial-dueno"), registros, verFoto);
   // En la nómina salen también los dados de baja que trabajaron esa semana.
@@ -706,6 +769,9 @@ $("salir").addEventListener("click", async () => {
   await Datos.cerrarSesion();
   empleadoElegido = null;
   semanaDesplazada = 0;
+  perfilVisible = null;
+  evidencias.forEach(({ url }) => URL.revokeObjectURL(url));
+  evidencias.clear();
   filtros.empleado = filtros.dueno = "todas";
   history.replaceState(null, "", location.pathname + location.search);
   pintar();
