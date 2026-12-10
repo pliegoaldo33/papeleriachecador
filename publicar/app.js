@@ -70,6 +70,8 @@ const duracion = (ms) => {
 };
 const dinero = (pesos) =>
   pesos.toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
+// Pago por los minutos trabajados completos, redondeado al peso.
+const pago = (ms) => Math.round(Math.floor(Math.max(0, ms) / 60000) * CONFIG.pagoPorHora / 60);
 const aMinutos = (texto) => {
   const [h, m] = texto.split(":").map(Number);
   return h * 60 + m;
@@ -188,8 +190,13 @@ const cifras = (pares) =>
 const vacio = (etiqueta, nombreIcono, texto) =>
   crear(etiqueta, { class: "vacio" }, icono(nombreIcono), crear("p", {}, texto));
 
-function pintarHistorial(contenedor, registros, verFoto = null) {
-  const dias = porDia(registros);
+// Con `empleados`, una fila por empleado y día (vista "Todos" del dueño).
+// El pago solo lo ve el dueño (`conPago`).
+function pintarHistorial(contenedor, registros, { verFoto = null, conPago = false, empleados = null } = {}) {
+  const dias = empleados
+    ? empleados.flatMap((e) => porDia(registros.filter((r) => r.empleado_id === e.id)).map((d) => ({ ...d, empleado: e })))
+      .sort((a, b) => b.clave.localeCompare(a.clave) || a.empleado.nombre.localeCompare(b.empleado.nombre))
+    : porDia(registros).slice(0, 14);
   if (!dias.length) {
     contenedor.replaceChildren(vacio("div", "calendario", "Todavía no hay registros."));
     return;
@@ -198,20 +205,24 @@ function pintarHistorial(contenedor, registros, verFoto = null) {
   const { desde } = semana();
   const estaSemana = dias.filter((d) => d.clave >= desde);
   const trabajados = estaSemana.filter((d) => d.marcas.entrada).length;
+  const horasSemana = estaSemana.reduce((suma, d) => suma + (d.trabajado || 0), 0);
 
-  const encabezados = ["Día", "Entrada", "Almuerzo", "Salida", "Trabajado", ...(verFoto ? ["Fotos"] : [])];
-  const filas = dias.slice(0, 14).map(({ clave, marcas, fotos, trabajado }) => {
+  const encabezados = ["Día", ...(empleados ? ["Empleado"] : []), "Entrada", "Almuerzo", "Salida", "Trabajado",
+    ...(conPago ? ["Pago"] : []), ...(verFoto ? ["Fotos"] : [])];
+  const filas = dias.map(({ clave, marcas, fotos, trabajado, empleado }) => {
     const dia = new Date(`${clave}T12:00`).toLocaleDateString("es-MX", {
       weekday: "short", day: "numeric", month: "short"
     });
     const tarde = marcas.entrada && esRetardo(marcas.entrada);
     const valores = [
       mayuscula(dia),
+      ...(empleado ? [mayuscula(empleado.nombre)] : []),
       crear("span", tarde ? { class: "retardo" } : {}, hora(marcas.entrada) + (tarde ? " · Retardo" : "")),
       marcas.inicio_almuerzo ? `${hora(marcas.inicio_almuerzo)} – ${hora(marcas.fin_almuerzo)}` : "—",
       hora(marcas.salida),
-      trabajado === null ? "Sin salida" : duracion(trabajado)
+      trabajado === null ? crear("span", { class: "retardo" }, "Sin salida") : duracion(trabajado)
     ];
+    if (conPago) valores.push(trabajado === null ? "—" : dinero(pago(trabajado)));
     if (verFoto) {
       const tipos = Object.keys(TIPOS).filter((t) => fotos[t]);
       valores.push(tipos.length
@@ -224,10 +235,10 @@ function pintarHistorial(contenedor, registros, verFoto = null) {
 
   contenedor.replaceChildren(
     cifras([
-      ["Horas esta semana", duracion(estaSemana.reduce((suma, d) => suma + (d.trabajado || 0), 0))],
+      ["Horas esta semana", duracion(horasSemana)],
       ["Días trabajados", String(trabajados)],
       ["Retardos", String(estaSemana.filter((d) => d.marcas.entrada && esRetardo(d.marcas.entrada)).length)],
-      ["Pago esta semana", dinero(trabajados * CONFIG.pagoPorDia)]
+      ...(conPago ? [["Pago esta semana", dinero(pago(horasSemana))]] : [])
     ]),
     crear("table", {},
       crear("thead", {}, crear("tr", {}, ...encabezados.map((t) => crear("th", { scope: "col" }, t)))),
@@ -240,6 +251,7 @@ function pintarHistorial(contenedor, registros, verFoto = null) {
 const filtros = { empleado: "todas", dueno: "todas" };
 let actividadesActuales = [];
 let perfilVisible = null; // quien inició sesión
+let nombresEmpleados = null; // id → nombre, solo en la vista "Todos" del dueño
 let verFotoActividades = () => null;
 const evidencias = new Map(); // fotos elegidas que aún no se suben: id → { foto, url }
 
@@ -352,6 +364,9 @@ function pintarActividades(rol) {
     return crear("li", { class: `ficha ${a.estado}` },
       crear("span", { class: `etiqueta ${a.estado}` }, icono(a.estado), ESTADOS[a.estado]),
       crear("h3", {}, a.titulo),
+      esDueno && nombresEmpleados
+        ? crear("span", { class: "para-quien" }, `Para ${mayuscula(nombresEmpleados.get(a.empleado_id) || "empleado eliminado")}`)
+        : "",
       a.descripcion ? crear("p", {}, a.descripcion) : "",
       a.evidencia ? fotoEvidencia(verFotoActividades(a.evidencia), `Evidencia de ${a.titulo}`) : "",
       ...[accion].flat()
@@ -461,6 +476,26 @@ function pintarResumen(nombre, registros, verFoto) {
   );
 }
 
+// Hoy de todos los empleados: una tarjeta por persona.
+function pintarHoyTodos(empleados, registros, verFoto) {
+  $("hoy-todos").replaceChildren(...empleados.map((e) => {
+    const suyos = registros.filter((r) => r.empleado_id === e.id);
+    const actividades = actividadesActuales.filter((a) => a.empleado_id === e.id);
+    const completadas = actividades.filter((a) => a.estado === "completada").length;
+    const linea = crear("ol", { class: "linea" });
+    pintarLinea(linea, suyos, verFoto);
+    return crear("li", { class: "tarjeta" },
+      crear("div", { class: "persona" },
+        crear("span", { class: "avatar", "aria-hidden": "true" }, e.nombre.charAt(0)),
+        crear("div", {},
+          crear("h3", {}, mayuscula(e.nombre)),
+          crear("span", { class: "pildora" }, SITUACION[ultimoTipoHoy(suyos)]))),
+      linea,
+      avanceJornada(diaDeHoy(suyos).trabajado || 0),
+      avance("Actividades completadas", `${completadas} de ${actividades.length}`, completadas, actividades.length));
+  }));
+}
+
 // Horas y pago de cada empleado en la semana elegida.
 let semanaDesplazada = 0;
 
@@ -479,14 +514,16 @@ function pintarNomina(empleados, registros) {
 
   const hoy = claveDia(new Date());
   const encabezados = ["Empleado", "Días trabajados", "Horas", "Retardos", "Pago"];
-  let totalDias = 0;
+  let totalPago = 0;
+  let totalHoras = 0;
 
   const filas = empleados.map((empleado) => {
     const dias = porDia(registros.filter((r) => r.empleado_id === empleado.id))
       .filter((d) => d.marcas.entrada);
     const sinSalida = dias.filter((d) => !d.marcas.salida && d.clave !== hoy).length;
     const horas = dias.reduce((suma, d) => suma + (d.trabajado || 0), 0);
-    totalDias += dias.length;
+    totalPago += pago(horas);
+    totalHoras += horas;
 
     const valores = [
       crear("span", {}, mayuscula(empleado.nombre),
@@ -495,23 +532,24 @@ function pintarNomina(empleados, registros) {
         sinSalida ? crear("span", { class: "retardo" }, ` · ${sinSalida} sin salida`) : ""),
       duracion(horas),
       String(dias.filter((d) => esRetardo(d.marcas.entrada)).length),
-      crear("strong", {}, dinero(dias.length * CONFIG.pagoPorDia))
+      crear("strong", {}, dinero(pago(horas)))
     ];
     return crear("tr", {}, ...valores.map((v, i) => crear("td", { "data-label": encabezados[i] }, v)));
   });
 
   $("nomina").replaceChildren(
     cifras([
-      ["Total a pagar", dinero(totalDias * CONFIG.pagoPorDia)],
-      ["Días pagados", String(totalDias)],
-      ["Pago por día", dinero(CONFIG.pagoPorDia)]
+      ["Total a pagar", dinero(totalPago)],
+      ["Horas trabajadas", duracion(totalHoras)],
+      ["Pago por hora", dinero(CONFIG.pagoPorHora)]
     ]),
     crear("table", {},
       crear("thead", {}, crear("tr", {}, ...encabezados.map((t) => crear("th", { scope: "col" }, t)))),
       crear("tbody", {}, ...filas)
     ),
     crear("p", { class: "nota ayuda" },
-      `Se pagan ${dinero(CONFIG.pagoPorDia)} por cada día con entrada registrada. Los retardos no se descuentan.`)
+      `Se pagan ${dinero(CONFIG.pagoPorHora)} por hora trabajada, contada por minuto y sin el almuerzo. ` +
+      "Los días sin salida registrada no suman horas.")
   );
 }
 
@@ -571,7 +609,8 @@ async function enlacesDe(rutas) {
 }
 
 // ---------- Navegación y carga ----------
-let empleadoElegido = null; // a quién está viendo el dueño
+let empleadoElegido = null; // a quién está viendo el dueño: un id o "todos"
+let empleadosActivos = [];
 let turno = 0; // evita que una carga vieja pise a una más nueva
 let rolVisible = null;
 let cuantosEmpleados = 0;
@@ -652,50 +691,80 @@ async function cargar(actual) {
     return avisar("Esta cuenta no tiene perfil. Se creó antes de ejecutar el SQL: bórrala en Supabase y créala otra vez.");
   }
 
-  let empleado = perfil;
-  let empleados = [];
-  let todos = []; // incluye a los dados de baja, para la nómina
-  if (perfil.rol === "dueno") {
-    todos = await Datos.empleados();
-    empleados = todos.filter((e) => e.activo);
-    empleado = empleados.find((e) => e.id === empleadoElegido) || empleados[0];
-    empleadoElegido = empleado?.id || null;
-  }
-
-  const { desde, hasta } = semana(semanaDesplazada);
-  const [registros, actividades, deLaSemana] = await Promise.all([
-    empleado ? Datos.registros(empleado.id) : [],
-    empleado ? Datos.actividades(empleado.id) : [],
-    perfil.rol === "dueno" ? Datos.registrosEntre(desde, hasta) : []
-  ]);
-  if (actual !== turno) return;
-  cuantosEmpleados = empleados.length;
-
-  // Enlaces de todas las fotos privadas que se van a mostrar.
-  const verFoto = await enlacesDe([
-    ...actividades.map((a) => a.evidencia),
-    ...(perfil.rol === "dueno" ? [...registros.map((r) => r.foto), ...empleados.map((e) => e.foto_rostro)] : [])
-  ].filter(Boolean));
-  if (actual !== turno) return;
-
-  perfilVisible = perfil;
-  actividadesActuales = actividades;
-  verFotoActividades = verFoto;
-  mostrarVista(perfil.rol, perfil.nombre);
-  pintarActividades(perfil.rol);
-
   if (perfil.rol === "empleado") {
+    const [registros, actividades] = await Promise.all([Datos.registros(perfil.id), Datos.actividades(perfil.id)]);
+    const verFoto = await enlacesDe(actividades.map((a) => a.evidencia).filter(Boolean));
+    if (actual !== turno) return;
+    perfilVisible = perfil;
+    actividadesActuales = actividades;
+    verFotoActividades = verFoto;
+    mostrarVista("empleado", perfil.nombre);
+    pintarActividades("empleado");
     pintarChecador(perfil, registros);
     pintarPendientes();
     pintarHistorial($("historial-empleado"), registros);
     return;
   }
 
-  $("empleado").replaceChildren(...empleados.map((e) => crear("option", { value: e.id }, e.nombre)));
+  // ---- Dueño: un empleado o todos (si hay más de uno).
+  const todos = await Datos.empleados(); // incluye a los dados de baja, para la nómina
+  const empleados = todos.filter((e) => e.activo);
+  let empleado = empleados.find((e) => e.id === empleadoElegido) || null;
+  const verTodos = !empleado && empleados.length > 1;
+  if (!empleado && !verTodos) empleado = empleados[0] || null;
+  empleadoElegido = verTodos ? "todos" : empleado?.id || null;
+
+  // Registros de las últimas dos semanas de todos; se filtran aquí por empleado.
+  const hace13 = new Date();
+  hace13.setDate(hace13.getDate() - 13);
+  const { desde, hasta } = semana(semanaDesplazada);
+  const [recientes, actividades, deLaSemana] = await Promise.all([
+    Datos.registrosEntre(claveDia(hace13), claveDia(new Date())),
+    verTodos ? Datos.actividades() : empleado ? Datos.actividades(empleado.id) : [],
+    Datos.registrosEntre(desde, hasta)
+  ]);
+  if (actual !== turno) return;
+  const registros = verTodos ? recientes : recientes.filter((r) => r.empleado_id === empleado?.id);
+  cuantosEmpleados = empleados.length;
+  empleadosActivos = empleados;
+
+  // Enlaces de todas las fotos privadas que se van a mostrar.
+  const verFoto = await enlacesDe([
+    ...actividades.map((a) => a.evidencia), ...registros.map((r) => r.foto), ...empleados.map((e) => e.foto_rostro)
+  ].filter(Boolean));
+  if (actual !== turno) return;
+
+  perfilVisible = perfil;
+  actividadesActuales = actividades;
+  verFotoActividades = verFoto;
+  nombresEmpleados = verTodos ? new Map(todos.map((e) => [e.id, e.nombre])) : null;
+  mostrarVista("dueno");
+  pintarActividades("dueno");
+
+  $("empleado").replaceChildren(
+    ...(empleados.length > 1 ? [crear("option", { value: "todos" }, "Todos")] : []),
+    ...empleados.map((e) => crear("option", { value: e.id }, mayuscula(e.nombre))));
   $("empleado").value = empleadoElegido || "";
-  if (!empleado) avisar("Todavía no hay empleados. Crea sus cuentas en Equipo.");
-  pintarResumen(empleado?.nombre || "Sin empleado", registros, verFoto);
-  pintarHistorial($("historial-dueno"), registros, verFoto);
+  if (!empleados.length) avisar("Todavía no hay empleados. Crea sus cuentas en Equipo.");
+
+  // Formulario de actividad: en "Todos" hay que elegir para quién es.
+  const para = $("para");
+  const paraAntes = para.value;
+  para.replaceChildren(
+    crear("option", { value: "" }, "Elige…"),
+    crear("option", { value: "todos" }, "Todos los empleados"),
+    ...empleados.map((e) => crear("option", { value: e.id }, mayuscula(e.nombre))));
+  para.value = [...para.options].some((o) => o.value === paraAntes) ? paraAntes : "";
+  $("campo-para").hidden = !verTodos;
+  para.required = verTodos;
+  $("form-actividad").classList.toggle("con-para", verTodos);
+
+  $("hoy-todos").hidden = !verTodos;
+  $("hoy-uno").hidden = verTodos;
+  if (verTodos) pintarHoyTodos(empleados, registros, verFoto);
+  else pintarResumen(empleado?.nombre || "Sin empleado", registros, verFoto);
+  pintarHistorial($("historial-dueno"), registros,
+    { verFoto, conPago: true, empleados: verTodos ? empleados : null });
   // En la nómina salen también los dados de baja que trabajaron esa semana.
   pintarNomina(todos.filter((e) => e.activo || deLaSemana.some((r) => r.empleado_id === e.id)), deLaSemana);
   pintarEquipo(empleados, verFoto);
@@ -788,11 +857,23 @@ $("form-actividad").addEventListener("submit", async (evento) => {
   const titulo = formulario.titulo.value.trim();
   if (!titulo) return formulario.titulo.focus();
   if (!empleadoElegido) return avisar("Primero crea la cuenta del empleado.");
+  let para = empleadoElegido;
+  if (para === "todos") {
+    if (!formulario.para.value) {
+      avisar("Elige para quién es la actividad.");
+      return formulario.para.focus();
+    }
+    para = formulario.para.value === "todos" ? empleadosActivos.map((e) => e.id) : formulario.para.value;
+  }
   const boton = formulario.querySelector("button");
   boton.disabled = true;
   const guardado = await intentar(() =>
-    Datos.crearActividad(empleadoElegido, titulo, formulario.descripcion.value.trim()), "Actividad asignada");
-  if (guardado) formulario.reset(); // si falló, no se pierde lo escrito
+    Datos.crearActividad(para, titulo, formulario.descripcion.value.trim()),
+    Array.isArray(para) ? `Actividad asignada a ${para.length} empleados` : "Actividad asignada");
+  if (guardado) { // si falló, no se pierde lo escrito
+    formulario.titulo.value = "";
+    formulario.descripcion.value = "";
+  }
   boton.disabled = false;
 });
 

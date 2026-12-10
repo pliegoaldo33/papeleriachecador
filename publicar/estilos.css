@@ -222,7 +222,11 @@ td:first-child::before { content: none; }
 .campo { min-width: 0; padding: 8px 12px 2px; border: 1px solid #b8a0ac; border-radius: 12px; background: #fff; }
 .campo label { display: block; color: var(--texto-suave); font-size: 0.8rem; }
 .campo input { min-height: 40px; padding: 0; border: 0; border-radius: 0; }
-.campo input:focus-visible { outline: none; }
+.campo input:focus-visible, .campo select:focus-visible { outline: none; }
+.campo select { min-height: 40px; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.para-quien { color: var(--rosa-800); font-size: 0.875rem; font-weight: 700; }
+#hoy-todos .tarjeta { list-style: none; }
+#hoy-todos .persona { margin-bottom: 4px; }
 .campo:focus-within { outline: 3px solid var(--rosa-900); outline-offset: -3px; }
 
 .persona { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
@@ -323,6 +327,7 @@ td:first-child::before { content: none; }
   .buscador { grid-template-columns: 1fr 1.3fr auto; }
   .buscador .grande { min-width: 150px; }
   .buscador.alta { grid-template-columns: 1fr 1.2fr 1fr auto; }
+  .buscador.con-para { grid-template-columns: 0.8fr 1fr 1.2fr auto; }
 
   .acceso { margin-top: 48px; }
   .acceso-formulario { padding: 40px; }

@@ -128,6 +128,10 @@
       <section data-pantalla="hoy">
         <h2 class="encabezado">Asignar una actividad</h2>
         <form id="form-actividad" class="buscador">
+          <div class="campo" id="campo-para" hidden>
+            <label for="para">Para</label>
+            <select id="para" name="para"></select>
+          </div>
           <div class="campo">
             <label for="titulo">Actividad</label>
             <input id="titulo" name="titulo" required maxlength="80" autocomplete="off" placeholder="Ej. Surtir cuadernos">
@@ -139,7 +143,8 @@
           <button type="submit" class="boton grande">Asignar</button>
         </form>
 
-        <div class="tablero">
+        <ul id="hoy-todos" class="rejilla" hidden></ul>
+        <div id="hoy-uno" class="tablero">
           <article class="tarjeta">
             <div id="persona" class="persona"></div>
             <ol id="linea-dueno" class="linea"></ol>

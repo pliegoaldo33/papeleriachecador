@@ -48,7 +48,7 @@ const Datos = (() => {
     // Registros de todos los empleados entre dos fechas (AAAA-MM-DD), para la nómina.
     async registrosEntre(desde, hasta) {
       return pedir(
-        cliente.from("registros").select("empleado_id, tipo, momento, fecha")
+        cliente.from("registros").select("empleado_id, tipo, momento, fecha, foto")
           .gte("fecha", desde).lte("fecha", hasta).order("momento")
       );
     },
@@ -95,15 +95,17 @@ const Datos = (() => {
       return Object.fromEntries(filas.filter((f) => f.signedUrl).map((f) => [f.path, f.signedUrl]));
     },
 
-    async actividades(empleadoId) {
-      return pedir(
-        cliente.from("actividades").select("id, titulo, descripcion, estado, evidencia")
-          .eq("empleado_id", empleadoId).order("creada", { ascending: false })
-      );
+    // Sin empleado, trae las de todos (solo el dueño puede verlas).
+    async actividades(empleadoId = null) {
+      let consulta = cliente.from("actividades").select("id, empleado_id, titulo, descripcion, estado, evidencia");
+      if (empleadoId) consulta = consulta.eq("empleado_id", empleadoId);
+      return pedir(consulta.order("creada", { ascending: false }));
     },
 
-    async crearActividad(empleadoId, titulo, descripcion) {
-      await pedir(cliente.from("actividades").insert({ empleado_id: empleadoId, titulo, descripcion }));
+    // Una actividad por cada empleado de la lista.
+    async crearActividad(empleadoIds, titulo, descripcion) {
+      await pedir(cliente.from("actividades").insert(
+        [].concat(empleadoIds).map((id) => ({ empleado_id: id, titulo, descripcion }))));
     },
 
     // Sube la foto de evidencia y marca la actividad como completada.
