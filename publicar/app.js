@@ -99,16 +99,17 @@ function porDia(registros) {
   const dias = new Map();
   for (const registro of registros) {
     const clave = registro.fecha || claveDia(new Date(registro.momento));
-    if (!dias.has(clave)) dias.set(clave, { marcas: {}, fotos: {} });
+    if (!dias.has(clave)) dias.set(clave, { marcas: {}, fotos: {}, corregidos: {} });
     const dia = dias.get(clave);
     dia.marcas[registro.tipo] = registro.momento;
     if (registro.foto) dia.fotos[registro.tipo] = registro.foto;
+    if (registro.corregido_por) dia.corregidos[registro.tipo] = true;
   }
 
   const hoy = claveDia(new Date());
   return [...dias.entries()]
     .sort(([a], [b]) => b.localeCompare(a))
-    .map(([clave, { marcas, fotos }]) => {
+    .map(([clave, { marcas, fotos, corregidos }]) => {
       // Un día pasado sin salida no se puede calcular.
       const fin = marcas.salida || (clave === hoy ? new Date().toISOString() : null);
       let trabajado = null;
@@ -118,7 +119,7 @@ function porDia(registros) {
           trabajado -= new Date(marcas.fin_almuerzo || fin) - new Date(marcas.inicio_almuerzo);
         }
       }
-      return { clave, marcas, fotos, trabajado };
+      return { clave, marcas, fotos, corregidos, trabajado };
     });
 }
 
@@ -192,7 +193,8 @@ const vacio = (etiqueta, nombreIcono, texto) =>
 
 // Con `empleados`, una fila por empleado y día (vista "Todos" del dueño).
 // El pago solo lo ve el dueño (`conPago`).
-function pintarHistorial(contenedor, registros, { verFoto = null, conPago = false, empleados = null } = {}) {
+// Con `empleado` (vista de uno), el dueño puede corregir las salidas olvidadas.
+function pintarHistorial(contenedor, registros, { verFoto = null, conPago = false, empleados = null, empleado: unico = null } = {}) {
   const dias = empleados
     ? empleados.flatMap((e) => porDia(registros.filter((r) => r.empleado_id === e.id)).map((d) => ({ ...d, empleado: e })))
       .sort((a, b) => b.clave.localeCompare(a.clave) || a.empleado.nombre.localeCompare(b.empleado.nombre))
@@ -209,7 +211,7 @@ function pintarHistorial(contenedor, registros, { verFoto = null, conPago = fals
 
   const encabezados = ["Día", ...(empleados ? ["Empleado"] : []), "Entrada", "Almuerzo", "Salida", "Trabajado",
     ...(conPago ? ["Pago"] : []), ...(verFoto ? ["Fotos"] : [])];
-  const filas = dias.map(({ clave, marcas, fotos, trabajado, empleado }) => {
+  const filas = dias.map(({ clave, marcas, fotos, corregidos, trabajado, empleado }) => {
     const dia = new Date(`${clave}T12:00`).toLocaleDateString("es-MX", {
       weekday: "short", day: "numeric", month: "short"
     });
@@ -219,8 +221,9 @@ function pintarHistorial(contenedor, registros, { verFoto = null, conPago = fals
       ...(empleado ? [mayuscula(empleado.nombre)] : []),
       crear("span", tarde ? { class: "retardo" } : {}, hora(marcas.entrada) + (tarde ? " · Retardo" : "")),
       marcas.inicio_almuerzo ? `${hora(marcas.inicio_almuerzo)} – ${hora(marcas.fin_almuerzo)}` : "—",
-      hora(marcas.salida),
-      trabajado === null ? crear("span", { class: "retardo" }, "Sin salida") : duracion(trabajado)
+      crear("span", {}, hora(marcas.salida),
+        corregidos.salida ? crear("span", { class: "corregida" }, " · corregida") : ""),
+      trabajado === null ? sinSalida(conPago && (empleado || unico), clave, marcas) : duracion(trabajado)
     ];
     if (conPago) valores.push(trabajado === null ? "—" : dinero(pago(trabajado)));
     if (verFoto) {
@@ -245,6 +248,32 @@ function pintarHistorial(contenedor, registros, { verFoto = null, conPago = fals
       crear("tbody", {}, ...filas)
     )
   );
+}
+
+// "Sin salida"; para el dueño, con botón para capturarla.
+function sinSalida(empleado, clave, marcas) {
+  const texto = crear("span", { class: "retardo" }, "Sin salida");
+  if (!empleado) return texto;
+  return crear("span", { class: "sin-salida" }, texto,
+    crear("button", { type: "button", class: "boton contorno", alClic: () => abrirCorreccion(empleado, clave, marcas) },
+      "Corregir"));
+}
+
+let correccion = null; // { empleado, clave } mientras la ventana está abierta
+
+function abrirCorreccion(empleado, clave, marcas) {
+  const [tipo, momento] = Object.keys(TIPOS).filter((t) => marcas[t]).map((t) => [t, marcas[t]]).pop();
+  const ultima = hora(momento);
+  const dia = new Date(`${clave}T12:00`).toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
+  $("corregir-texto").textContent = `${mayuscula(empleado.nombre)} · ${dia}. ` + (tipo === "inicio_almuerzo"
+    ? `Salió a almorzar a las ${ultima} y no regresó; el almuerzo también terminará a la hora que pongas.`
+    : `Su último registro fue ${TIPOS[tipo].toLowerCase()} a las ${ultima}.`);
+  const campo = $("corregir-hora");
+  campo.min = ultima;
+  campo.value = CONFIG.horaSalida > ultima ? CONFIG.horaSalida : ultima;
+  correccion = { empleado, clave };
+  $("corregir").showModal();
+  campo.focus();
 }
 
 // ---------- Actividades ----------
@@ -520,7 +549,7 @@ function pintarNomina(empleados, registros) {
   const filas = empleados.map((empleado) => {
     const dias = porDia(registros.filter((r) => r.empleado_id === empleado.id))
       .filter((d) => d.marcas.entrada);
-    const sinSalida = dias.filter((d) => !d.marcas.salida && d.clave !== hoy).length;
+    const olvidadas = dias.filter((d) => !d.marcas.salida && d.clave !== hoy).length;
     const horas = dias.reduce((suma, d) => suma + (d.trabajado || 0), 0);
     totalPago += pago(horas);
     totalHoras += horas;
@@ -529,7 +558,13 @@ function pintarNomina(empleados, registros) {
       crear("span", {}, mayuscula(empleado.nombre),
         empleado.activo ? "" : crear("span", { class: "nota" }, " · dado de baja")),
       crear("span", {}, String(dias.length),
-        sinSalida ? crear("span", { class: "retardo" }, ` · ${sinSalida} sin salida`) : ""),
+        olvidadas ? " · " : "",
+        olvidadas ? crear("a", {
+          class: "retardo",
+          href: "#historial",
+          title: "Corregir en Historial",
+          alClic: () => { empleadoElegido = empleado.id; pintar(); }
+        }, `${olvidadas} sin salida`) : ""),
       duracion(horas),
       String(dias.filter((d) => esRetardo(d.marcas.entrada)).length),
       crear("strong", {}, dinero(pago(horas)))
@@ -764,7 +799,7 @@ async function cargar(actual) {
   if (verTodos) pintarHoyTodos(empleados, registros, verFoto);
   else pintarResumen(empleado?.nombre || "Sin empleado", registros, verFoto);
   pintarHistorial($("historial-dueno"), registros,
-    { verFoto, conPago: true, empleados: verTodos ? empleados : null });
+    { verFoto, conPago: true, empleados: verTodos ? empleados : null, empleado });
   // En la nómina salen también los dados de baja que trabajaron esa semana.
   pintarNomina(todos.filter((e) => e.activo || deLaSemana.some((r) => r.empleado_id === e.id)), deLaSemana);
   pintarEquipo(empleados, verFoto);
@@ -875,6 +910,18 @@ $("form-actividad").addEventListener("submit", async (evento) => {
     formulario.descripcion.value = "";
   }
   boton.disabled = false;
+});
+
+$("corregir-cancelar").addEventListener("click", () => $("corregir").close());
+$("corregir").addEventListener("close", () => { correccion = null; });
+$("form-corregir").addEventListener("submit", (evento) => {
+  evento.preventDefault();
+  if (!correccion) return;
+  const { empleado, clave } = correccion;
+  const horaSalida = $("corregir-hora").value;
+  $("corregir").close();
+  intentar(() => Datos.corregirSalida(empleado.id, clave, horaSalida),
+    `Salida de ${mayuscula(empleado.nombre)} corregida`);
 });
 
 $("semana-anterior").addEventListener("click", () => { semanaDesplazada--; pintar(); });

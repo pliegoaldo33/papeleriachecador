@@ -208,6 +208,22 @@
 
   <p id="mensaje" class="mensaje" role="status"></p>
 
+  <dialog id="corregir" class="dialogo" aria-labelledby="corregir-titulo">
+    <form id="form-corregir">
+      <h2 id="corregir-titulo">Corregir salida</h2>
+      <p id="corregir-texto"></p>
+      <div class="campo">
+        <label for="corregir-hora">Hora de salida</label>
+        <input id="corregir-hora" name="hora" type="time" required>
+      </div>
+      <p class="nota">Quedará marcada como corregida por el dueño.</p>
+      <div class="acciones-dialogo">
+        <button type="button" id="corregir-cancelar" class="boton contorno">Cancelar</button>
+        <button type="submit" class="boton">Guardar salida</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="camara" class="camara" aria-labelledby="camara-titulo">
     <h2 id="camara-titulo">Verificando tu rostro</h2>
     <div class="camara-marco">

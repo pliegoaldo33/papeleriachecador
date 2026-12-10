@@ -39,7 +39,7 @@ const Datos = (() => {
     // Los últimos registros, del más antiguo al más reciente.
     async registros(empleadoId) {
       const filas = await pedir(
-        cliente.from("registros").select("tipo, momento, fecha, foto")
+        cliente.from("registros").select("tipo, momento, fecha, foto, corregido_por")
           .eq("empleado_id", empleadoId).order("momento", { ascending: false }).limit(200)
       );
       return filas.reverse();
@@ -48,7 +48,7 @@ const Datos = (() => {
     // Registros de todos los empleados entre dos fechas (AAAA-MM-DD), para la nómina.
     async registrosEntre(desde, hasta) {
       return pedir(
-        cliente.from("registros").select("empleado_id, tipo, momento, fecha, foto")
+        cliente.from("registros").select("empleado_id, tipo, momento, fecha, foto, corregido_por")
           .gte("fecha", desde).lte("fecha", hasta).order("momento")
       );
     },
@@ -77,6 +77,11 @@ const Datos = (() => {
 
     async registrarRostro(descriptor, foto) {
       await pedir(cliente.rpc("registrar_rostro", { descriptor: Array.from(descriptor), foto }));
+    },
+
+    // El dueño captura una salida olvidada. dia: AAAA-MM-DD, hora: HH:MM (hora de México).
+    async corregirSalida(empleadoId, dia, hora) {
+      await pedir(cliente.rpc("corregir_salida", { empleado: empleadoId, dia, hora }));
     },
 
     // Le quita el acceso; sus registros se conservan.
