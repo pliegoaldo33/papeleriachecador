@@ -83,6 +83,9 @@ const JORNADA = 60000 * (
   (aMinutos(CONFIG.finAlmuerzo) - aMinutos(CONFIG.inicioAlmuerzo))
 );
 
+// Hora de cierre de un día (AAAA-MM-DD) en la hora del centro de México (UTC-6, sin horario de verano).
+const cierre = (clave) => new Date(`${clave}T${CONFIG.horaSalida}:00-06:00`);
+
 // Semana de lunes a domingo; 0 es la actual, -1 la anterior…
 function semana(desplazada = 0) {
   const lunes = new Date();
@@ -114,10 +117,14 @@ function porDia(registros) {
       const fin = marcas.salida || (clave === hoy ? new Date().toISOString() : null);
       let trabajado = null;
       if (marcas.entrada && fin) {
-        trabajado = new Date(fin) - new Date(marcas.entrada);
+        // Después de la hora de cierre ya no cuenta (ni sube el pago).
+        const limite = (iso) => Math.min(new Date(iso), cierre(clave));
+        const hasta = limite(fin);
+        trabajado = Math.max(0, hasta - new Date(marcas.entrada));
         if (marcas.inicio_almuerzo) {
-          trabajado -= new Date(marcas.fin_almuerzo || fin) - new Date(marcas.inicio_almuerzo);
+          trabajado -= Math.max(0, Math.min(limite(marcas.fin_almuerzo || fin), hasta) - limite(marcas.inicio_almuerzo));
         }
+        trabajado = Math.max(0, trabajado);
       }
       return { clave, marcas, fotos, corregidos, trabajado };
     });
@@ -250,6 +257,106 @@ function pintarHistorial(contenedor, registros, { verFoto = null, conPago = fals
   );
 }
 
+// ---------- Calendario ----------
+let mesDesplazado = 0; // 0 es el mes actual, -1 el anterior…
+let diaElegido = claveDia(new Date());
+
+function mesDe(desplazado) {
+  const ahora = new Date();
+  const primero = new Date(ahora.getFullYear(), ahora.getMonth() + desplazado, 1, 12);
+  const ultimo = new Date(ahora.getFullYear(), ahora.getMonth() + desplazado + 1, 0, 12);
+  return { primero, ultimo, desde: claveDia(primero), hasta: claveDia(ultimo) };
+}
+
+const fechaLarga = (clave) => mayuscula(new Date(`${clave}T12:00`)
+  .toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" }));
+
+/**
+ * Mes con los días trabajados y las actividades de cada día.
+ * Con `empleados` (vista "Todos"), cada día dice cuántos fueron.
+ */
+function pintarCalendario(contenedor, opciones) {
+  const { registros, actividades, empleados = null, conPago = false } = opciones;
+  const { primero, ultimo, desde, hasta } = mesDe(mesDesplazado);
+  const hoy = claveDia(new Date());
+  if (diaElegido < desde || diaElegido > hasta) diaElegido = hoy >= desde && hoy <= hasta ? hoy : desde;
+
+  // Días trabajados: por empleado y día.
+  const grupos = empleados
+    ? empleados.map((e) => ({ empleado: e, dias: porDia(registros.filter((r) => r.empleado_id === e.id)) }))
+    : [{ empleado: null, dias: porDia(registros) }];
+  const delDia = (clave) => grupos.flatMap(({ empleado, dias }) =>
+    dias.filter((d) => d.clave === clave && d.marcas.entrada).map((d) => ({ ...d, empleado })));
+  const actividadesDel = (clave) => actividades.filter((a) => a.fecha === clave);
+
+  const cambiarMes = (paso) => () => { mesDesplazado += paso; diaElegido = ""; pintar(); };
+  const titulo = mayuscula(primero.toLocaleDateString("es-MX", { month: "long", year: "numeric" }));
+
+  const celdas = [];
+  for (let i = 0; i < (primero.getDay() + 6) % 7; i++) celdas.push(crear("span", { class: "dia vacio-dia", "aria-hidden": "true" }));
+  for (let n = 1; n <= ultimo.getDate(); n++) {
+    const clave = claveDia(new Date(primero.getFullYear(), primero.getMonth(), n, 12));
+    const trabajos = delDia(clave);
+    const tareas = actividadesDel(clave);
+    const pendientes = tareas.filter((a) => a.estado !== "completada").length;
+
+    let resumen = "";
+    if (empleados) resumen = trabajos.length ? `${trabajos.length} de ${empleados.length}` : "";
+    else if (trabajos.length) resumen = trabajos[0].trabajado === null ? "Sin salida" : `${Math.floor(trabajos[0].trabajado / 3600000)} h`;
+
+    const partes = [fechaLarga(clave)];
+    if (empleados) partes.push(`${trabajos.length} de ${empleados.length} trabajaron`);
+    else partes.push(trabajos.length ? `trabajado, ${resumen}` : "sin registro");
+    if (tareas.length) partes.push(`${tareas.length} ${tareas.length === 1 ? "actividad" : "actividades"}`);
+
+    const clases = ["dia", trabajos.length && "trabajado", clave === hoy && "hoy", clave > hoy && "futuro",
+      trabajos.some((t) => t.trabajado === null) && "olvido"].filter(Boolean).join(" ");
+    celdas.push(crear("button", {
+      type: "button",
+      class: clases,
+      "aria-pressed": String(clave === diaElegido),
+      "aria-label": partes.join(", "),
+      alClic: () => { diaElegido = clave; pintarCalendario(contenedor, opciones); contenedor.querySelector('[aria-pressed="true"]').focus(); }
+    },
+      crear("span", { class: "numero" }, String(n)),
+      resumen ? crear("span", { class: "resumen-dia" }, resumen) : "",
+      tareas.length ? crear("span", { class: `puntos${pendientes ? "" : " listas"}`, "aria-hidden": "true" }, `${tareas.length}`) : ""));
+  }
+
+  // Detalle del día elegido.
+  const trabajos = delDia(diaElegido);
+  const tareas = actividadesDel(diaElegido);
+  const nombre = (e) => (e ? `${mayuscula(e.nombre)}: ` : "");
+  const detalle = crear("div", { class: "detalle-dia", "aria-live": "polite" },
+    crear("h3", {}, fechaLarga(diaElegido)),
+    trabajos.length
+      ? crear("ul", { class: "lista-dia" }, ...trabajos.map((t) => crear("li", {},
+        crear("strong", {}, nombre(t.empleado) || "Trabajó: "),
+        `${hora(t.marcas.entrada)} – ${t.marcas.salida ? hora(t.marcas.salida) : "sin salida"}`,
+        t.trabajado === null ? "" : ` · ${duracion(t.trabajado)}`,
+        conPago && t.trabajado !== null ? ` · ${dinero(pago(t.trabajado))}` : "")))
+      : crear("p", { class: "nota" }, diaElegido > hoy ? "Todavía no llega este día." : "No hay registro de trabajo."),
+    tareas.length
+      ? crear("ul", { class: "lista-dia" }, ...tareas.map((a) => crear("li", {},
+        crear("span", { class: `etiqueta ${a.estado}` }, icono(a.estado), ESTADOS[a.estado]),
+        " ", a.titulo,
+        empleados ? crear("span", { class: "para-quien" }, ` · ${mayuscula(empleados.find((e) => e.id === a.empleado_id)?.nombre || "")}`) : "")))
+      : crear("p", { class: "nota" }, "Sin actividades para este día."));
+
+  contenedor.replaceChildren(
+    crear("div", { class: "mes" },
+      crear("button", { type: "button", class: "boton contorno", "aria-label": "Mes anterior", alClic: cambiarMes(-1) }, icono("atras")),
+      crear("p", { class: "mes-titulo", "aria-live": "polite" }, titulo),
+      crear("button", { type: "button", class: "boton contorno", "aria-label": "Mes siguiente", alClic: cambiarMes(1) }, icono("flecha"))),
+    crear("div", { class: "semana-dias", "aria-hidden": "true" }, ...["L", "M", "M", "J", "V", "S", "D"].map((d) => crear("span", {}, d))),
+    crear("div", { class: "dias" }, ...celdas),
+    crear("p", { class: "leyenda nota" },
+      crear("span", { class: "muestra trabajado" }), empleados ? "Alguien trabajó" : "Día trabajado",
+      crear("span", { class: "muestra hoy" }), "Hoy",
+      crear("span", { class: "muestra actividad" }), "Actividades del día"),
+    detalle);
+}
+
 // "Sin salida"; para el dueño, con botón para capturarla.
 function sinSalida(empleado, clave, marcas) {
   const texto = crear("span", { class: "retardo" }, "Sin salida");
@@ -283,6 +390,17 @@ let perfilVisible = null; // quien inició sesión
 let nombresEmpleados = null; // id → nombre, solo en la vista "Todos" del dueño
 let verFotoActividades = () => null;
 const evidencias = new Map(); // fotos elegidas que aún no se suben: id → { foto, url }
+
+// "Hoy", "Mañana", "Ayer" o "vie 12 dic".
+function cuandoEs(clave) {
+  const hoy = new Date(`${claveDia(new Date())}T12:00`);
+  const dias = Math.round((new Date(`${clave}T12:00`) - hoy) / 86400000);
+  if (dias === 0) return "Hoy";
+  if (dias === 1) return "Mañana";
+  if (dias === -1) return "Ayer";
+  return mayuscula(new Date(`${clave}T12:00`).toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" }));
+}
+const atrasada = (a) => a.estado !== "completada" && a.fecha < claveDia(new Date());
 
 // Foto de evidencia grande, sin voltear; al tocarla se abre completa.
 function fotoEvidencia(enlace, texto) {
@@ -358,7 +476,7 @@ function pintarActividades(rol) {
 
   const visibles = actividadesActuales
     .filter((a) => elegido === "todas" || a.estado === elegido)
-    .sort((a, b) => ORDEN.indexOf(a.estado) - ORDEN.indexOf(b.estado));
+    .sort((a, b) => ORDEN.indexOf(a.estado) - ORDEN.indexOf(b.estado) || a.fecha.localeCompare(b.fecha));
 
   const lista = $(`actividades-${rol}`);
   if (!visibles.length) {
@@ -377,11 +495,14 @@ function pintarActividades(rol) {
   lista.replaceChildren(...visibles.map((a) => {
     let accion;
     if (esDueno) {
-      accion = boton("Borrar", "peligro", () => {
+      const editarla = boton("Editar", "texto", () => abrirEdicion(a));
+      editarla.prepend(icono("lapiz"));
+      const borrar = boton("Borrar", "peligro", () => {
         if (!confirm(`¿Borrar la actividad "${a.titulo}"?`)) return;
         intentar(() => Datos.borrarActividad(a.id), "Actividad borrada");
       });
-      accion.prepend(icono("basura"));
+      borrar.prepend(icono("basura"));
+      accion = crear("div", { class: "acciones-ficha" }, editarla, borrar);
     } else if (a.estado === "pendiente") {
       accion = boton("Empezar", "", mover(a.id, "en_curso", "Actividad en curso"));
     } else if (a.estado === "en_curso") {
@@ -393,6 +514,8 @@ function pintarActividades(rol) {
     return crear("li", { class: `ficha ${a.estado}` },
       crear("span", { class: `etiqueta ${a.estado}` }, icono(a.estado), ESTADOS[a.estado]),
       crear("h3", {}, a.titulo),
+      crear("span", { class: `cuando${atrasada(a) ? " atrasada" : ""}` }, icono("calendario"),
+        cuandoEs(a.fecha) + (atrasada(a) ? " · atrasada" : "")),
       esDueno && nombresEmpleados
         ? crear("span", { class: "para-quien" }, `Para ${mayuscula(nombresEmpleados.get(a.empleado_id) || "empleado eliminado")}`)
         : "",
@@ -401,6 +524,22 @@ function pintarActividades(rol) {
       ...[accion].flat()
     );
   }));
+}
+
+// ---------- Editar actividad (dueño) ----------
+let editando = null; // la actividad abierta en la ventana
+
+function abrirEdicion(a) {
+  editando = a;
+  const opciones = todosEmpleados.filter((e) => e.activo || e.id === a.empleado_id);
+  $("editar-para").replaceChildren(...opciones.map((e) =>
+    crear("option", { value: e.id }, mayuscula(e.nombre) + (e.activo ? "" : " (dado de baja)"))));
+  $("editar-para").value = a.empleado_id;
+  $("editar-nombre").value = a.titulo;
+  $("editar-descripcion").value = a.descripcion;
+  $("editar-fecha").value = a.fecha;
+  $("editar").showModal();
+  $("editar-nombre").focus();
 }
 
 // ---------- Empleado ----------
@@ -646,6 +785,7 @@ async function enlacesDe(rutas) {
 // ---------- Navegación y carga ----------
 let empleadoElegido = null; // a quién está viendo el dueño: un id o "todos"
 let empleadosActivos = [];
+let todosEmpleados = []; // también los dados de baja
 let turno = 0; // evita que una carga vieja pise a una más nueva
 let rolVisible = null;
 let cuantosEmpleados = 0;
@@ -727,7 +867,9 @@ async function cargar(actual) {
   }
 
   if (perfil.rol === "empleado") {
-    const [registros, actividades] = await Promise.all([Datos.registros(perfil.id), Datos.actividades(perfil.id)]);
+    const mes = mesDe(mesDesplazado);
+    const [registros, actividades, delMes] = await Promise.all([
+      Datos.registros(perfil.id), Datos.actividades(perfil.id), Datos.registrosEntre(mes.desde, mes.hasta)]);
     const verFoto = await enlacesDe(actividades.map((a) => a.evidencia).filter(Boolean));
     if (actual !== turno) return;
     perfilVisible = perfil;
@@ -737,6 +879,7 @@ async function cargar(actual) {
     pintarActividades("empleado");
     pintarChecador(perfil, registros);
     pintarPendientes();
+    pintarCalendario($("calendario-empleado"), { registros: delMes, actividades });
     pintarHistorial($("historial-empleado"), registros);
     return;
   }
@@ -753,15 +896,18 @@ async function cargar(actual) {
   const hace13 = new Date();
   hace13.setDate(hace13.getDate() - 13);
   const { desde, hasta } = semana(semanaDesplazada);
-  const [recientes, actividades, deLaSemana] = await Promise.all([
+  const mes = mesDe(mesDesplazado);
+  const [recientes, actividades, deLaSemana, delMes] = await Promise.all([
     Datos.registrosEntre(claveDia(hace13), claveDia(new Date())),
     verTodos ? Datos.actividades() : empleado ? Datos.actividades(empleado.id) : [],
-    Datos.registrosEntre(desde, hasta)
+    Datos.registrosEntre(desde, hasta),
+    Datos.registrosEntre(mes.desde, mes.hasta)
   ]);
   if (actual !== turno) return;
   const registros = verTodos ? recientes : recientes.filter((r) => r.empleado_id === empleado?.id);
   cuantosEmpleados = empleados.length;
   empleadosActivos = empleados;
+  todosEmpleados = todos;
 
   // Enlaces de todas las fotos privadas que se van a mostrar.
   const verFoto = await enlacesDe([
@@ -798,6 +944,10 @@ async function cargar(actual) {
   $("hoy-uno").hidden = verTodos;
   if (verTodos) pintarHoyTodos(empleados, registros, verFoto);
   else pintarResumen(empleado?.nombre || "Sin empleado", registros, verFoto);
+  pintarCalendario($("calendario-dueno"), {
+    registros: verTodos ? delMes : delMes.filter((r) => r.empleado_id === empleado?.id),
+    actividades, empleados: verTodos ? empleados : null, conPago: true
+  });
   pintarHistorial($("historial-dueno"), registros,
     { verFoto, conPago: true, empleados: verTodos ? empleados : null, empleado });
   // En la nómina salen también los dados de baja que trabajaron esa semana.
@@ -873,6 +1023,8 @@ $("salir").addEventListener("click", async () => {
   await Datos.cerrarSesion();
   empleadoElegido = null;
   semanaDesplazada = 0;
+  mesDesplazado = 0;
+  diaElegido = claveDia(new Date());
   perfilVisible = null;
   evidencias.forEach(({ url }) => URL.revokeObjectURL(url));
   evidencias.clear();
@@ -903,13 +1055,32 @@ $("form-actividad").addEventListener("submit", async (evento) => {
   const boton = formulario.querySelector("button");
   boton.disabled = true;
   const guardado = await intentar(() =>
-    Datos.crearActividad(para, titulo, formulario.descripcion.value.trim()),
+    Datos.crearActividad(para, titulo, formulario.descripcion.value.trim(), formulario.fecha.value),
     Array.isArray(para) ? `Actividad asignada a ${para.length} empleados` : "Actividad asignada");
   if (guardado) { // si falló, no se pierde lo escrito
     formulario.titulo.value = "";
     formulario.descripcion.value = "";
   }
   boton.disabled = false;
+});
+
+$("editar-cancelar").addEventListener("click", () => $("editar").close());
+$("editar").addEventListener("close", () => { editando = null; });
+$("form-editar").addEventListener("submit", (evento) => {
+  evento.preventDefault();
+  if (!editando) return;
+  const formulario = evento.target;
+  const titulo = formulario.titulo.value.trim();
+  if (!titulo) return formulario.titulo.focus();
+  const { id } = editando;
+  const cambios = {
+    empleado_id: formulario.para.value,
+    titulo,
+    descripcion: formulario.descripcion.value.trim(),
+    fecha: formulario.fecha.value
+  };
+  $("editar").close();
+  intentar(() => Datos.editarActividad(id, cambios), "Actividad actualizada");
 });
 
 $("corregir-cancelar").addEventListener("click", () => $("corregir").close());
@@ -943,6 +1114,7 @@ $("form-empleado").addEventListener("submit", async (evento) => {
   boton.disabled = false;
 });
 
+$("fecha-actividad").value = claveDia(new Date()); // por defecto, para hoy
 $("negocio").textContent = `Checador · ${CONFIG.negocio}`;
 $("horario").textContent =
   `Horario ${CONFIG.horaEntrada} – ${CONFIG.horaSalida}

@@ -102,15 +102,21 @@ const Datos = (() => {
 
     // Sin empleado, trae las de todos (solo el dueño puede verlas).
     async actividades(empleadoId = null) {
-      let consulta = cliente.from("actividades").select("id, empleado_id, titulo, descripcion, estado, evidencia");
+      let consulta = cliente.from("actividades").select("id, empleado_id, titulo, descripcion, estado, evidencia, fecha");
       if (empleadoId) consulta = consulta.eq("empleado_id", empleadoId);
-      return pedir(consulta.order("creada", { ascending: false }));
+      return pedir(consulta.order("fecha").order("creada"));
     },
 
     // Una actividad por cada empleado de la lista.
-    async crearActividad(empleadoIds, titulo, descripcion) {
+    // fecha: AAAA-MM-DD, el día en que se debe hacer.
+    async crearActividad(empleadoIds, titulo, descripcion, fecha) {
       await pedir(cliente.from("actividades").insert(
-        [].concat(empleadoIds).map((id) => ({ empleado_id: id, titulo, descripcion }))));
+        [].concat(empleadoIds).map((id) => ({ empleado_id: id, titulo, descripcion, fecha }))));
+    },
+
+    // Solo el dueño: cambia para quién es, el título, los detalles o el día.
+    async editarActividad(id, cambios) {
+      await pedir(cliente.from("actividades").update(cambios).eq("id", id));
     },
 
     // Sube la foto de evidencia y marca la actividad como completada.

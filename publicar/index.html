@@ -115,6 +115,7 @@
 
       <section data-pantalla="horas">
         <h2 class="encabezado">Mis horas</h2>
+        <div id="calendario-empleado" class="calendario"></div>
         <div id="historial-empleado"></div>
       </section>
     </div>
@@ -140,6 +141,10 @@
             <label for="descripcion">Detalles (opcional)</label>
             <input id="descripcion" name="descripcion" maxlength="500" autocomplete="off" placeholder="Ej. Estante del fondo">
           </div>
+          <div class="campo">
+            <label for="fecha-actividad">Día</label>
+            <input id="fecha-actividad" name="fecha" type="date" required>
+          </div>
           <button type="submit" class="boton grande">Asignar</button>
         </form>
 
@@ -164,6 +169,7 @@
 
       <section data-pantalla="historial">
         <h2 class="encabezado">Historial de horas</h2>
+        <div id="calendario-dueno" class="calendario"></div>
         <div id="historial-dueno"></div>
       </section>
 
@@ -207,6 +213,32 @@
   </main>
 
   <p id="mensaje" class="mensaje" role="status"></p>
+
+  <dialog id="editar" class="dialogo" aria-labelledby="editar-titulo">
+    <form id="form-editar">
+      <h2 id="editar-titulo">Editar actividad</h2>
+      <div class="campo">
+        <label for="editar-para">Para</label>
+        <select id="editar-para" name="para" required></select>
+      </div>
+      <div class="campo">
+        <label for="editar-nombre">Actividad</label>
+        <input id="editar-nombre" name="titulo" required maxlength="80" autocomplete="off">
+      </div>
+      <div class="campo">
+        <label for="editar-descripcion">Detalles (opcional)</label>
+        <input id="editar-descripcion" name="descripcion" maxlength="500" autocomplete="off">
+      </div>
+      <div class="campo">
+        <label for="editar-fecha">Día</label>
+        <input id="editar-fecha" name="fecha" type="date" required>
+      </div>
+      <div class="acciones-dialogo">
+        <button type="button" id="editar-cancelar" class="boton contorno">Cancelar</button>
+        <button type="submit" class="boton">Guardar cambios</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="corregir" class="dialogo" aria-labelledby="corregir-titulo">
     <form id="form-corregir">
